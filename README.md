@@ -249,10 +249,11 @@ MUSIC-LOUNGE/
 │   ├── app.js                   # 라운지 화면 동작
 │   ├── style.css                # 공통 스타일
 │   ├── css/                     # 홈·로그인·마이페이지·공통 화면 스타일
-│   ├── js/                      # API/SSE·YouTube 플레이어·가져오기·계정·플레이리스트 찾기·수집 UI
+│   ├── js/                      # API/SSE·YouTube 플레이어·가져오기·계정·플레이리스트 찾기·수집·함께 듣기 방 UI
 │   └── backgrounds/             # 라운지 배경 이미지
 ├── docs/
-│   └── music_lounge_db_api.md    # DB/API 상세 참고 명세
+│   ├── music_lounge_db_api.md   # DB/API 상세 참고 명세
+│   └── room_system_명세서_참고용.md # 함께 듣기 방 설계 참고 명세
 ├── Dockerfile
 ├── docker-compose.yml
 ├── docker-compose.gpu.yml       # 선택: Ollama NVIDIA GPU 설정
