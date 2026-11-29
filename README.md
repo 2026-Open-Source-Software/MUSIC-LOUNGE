@@ -5,8 +5,6 @@
 - 작업 저장소: [leetaegyeong126/MUSIC-LOUNGE](https://github.com/leetaegyeong126/MUSIC-LOUNGE)
 - 원본 프로젝트: [2026-Open-Source-Software/MUSIC-LOUNGE](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE)
 
-이 문서는 `develop`에 반영된 코드와 설정을 기준으로 합니다. 원본 프로젝트 PR의 반영 범위는 아래 [PR 반영 기준](#pr-반영-기준)에 정리했습니다.
-
 ## 주요 기능
 
 - **계정과 보관함**: 로그인·신규 계정 생성, 프로필 수정, 플레이리스트 생성·수정·삭제, 여러 라운지에 공유
@@ -380,23 +378,6 @@ python -m unittest discover -s tests -v
 실행 후 메인·로그인·마이페이지를 확인하고, 실제 YouTube 가져오기·임베드 재생·여러 브라우저의 SSE 채팅은 해당 실행 환경에서 별도로 확인해야 합니다.
 
 현재 Docker CMD는 Flask 개발 서버를 사용합니다. 운영 배포 시 서버 실행 방식·접근 제어를 별도로 구성해야 합니다.
-
-## PR 반영 기준
-
-README는 PR의 계획 문구보다 **현재 파일에 구현된 동작**을 우선합니다. 원본 프로젝트의 다음 PR과 로컬 이력을 대조했습니다.
-
-| PR | 현재 문서에 반영한 내용 |
-| --- | --- |
-| [#5](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/5) | yt-dlp 검색·스트리밍 API 서버 (이후 저작권 개선으로 제거) |
-| [#8](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/8) · [#9](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/9) · [#10](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/10) | 인프라·백엔드 서비스·프론트엔드 기본 구성 |
-| [#13](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/13) | web / ytdlp-server / db 3개 컨테이너, 공유 볼륨 (ytdlp-server는 이후 제거) |
-| [#14](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/14) | SQLite 스키마 개선, lounges 조회, DB/API 문서 |
-| [#15](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/15) | 메인·로그인·마이페이지 UI 개편, 미사용 파일 정리 |
-| [#16](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/16) | AI 노래 추천, 미디어 서버 관련곡 API(`/api/related`), Ollama 컨테이너(모델 자동 다운로드, 선택형 GPU 설정), 추천 테스트 |
-| [#18](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/18) | 플레이리스트 찾기 화면 |
-| [#21](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/21) | 플레이리스트 찾기·수집 API, 수집한 플레이리스트(원본 정보 표시, 수정·공유 제한), 라운지·마이페이지 수집 표시, 찾기·수집 테스트 |
-
-함께 듣기 DB 확장 [PR #17](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/17)은 병합 없이 닫혔고, 현재의 `playlist_rooms`·`room_messages` 테이블과 방 API는 이후 `develop`에 반영된 코드 기준입니다.
 
 ## 기여
 
