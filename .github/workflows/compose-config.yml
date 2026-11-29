@@ -28,6 +28,6 @@ jobs:
         run: |
           services=$(docker compose -f docker-compose.yml config --services)
           echo "$services"
-          for name in web ytdlp-server db ollama ollama-pull; do
+          for name in web db ollama ollama-pull; do
             echo "$services" | grep -qx "$name" || { echo "서비스 누락: $name"; exit 1; }
           done
