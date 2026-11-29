@@ -2,6 +2,7 @@ import { YoutubeImporter } from "./js/youtube-import.js";
 import { api, RoomConnection } from "./js/api.js";
 import { el, renderPlayer } from "./js/playlist-ui.js";
 import { collectButton } from "./js/collect.js";
+import { ListenRooms } from "./js/listen-room.js";
 const $ = (id) => document.getElementById(id);
 const importer = new YoutubeImporter({ dialog: "create-dialog", prefix: "create-import", songs: "playlist-songs", title: "playlist-title", submit: "create-submit" });
 let currentRoom = null;
@@ -108,8 +109,14 @@ const connection = new RoomConnection((kind, data) => {
         appendMessage(data.message);
     } else if (kind === "playlists_changed") {
         refreshPlaylists();
+    } else if (kind === "playlist_rooms_changed") {
+        listenRooms.onLoungeEvent(kind);
     }
 }, updateStatus);
+const listenRooms = new ListenRooms({
+    getPlaylist: () => listeningPlaylist && listeningPlaylist.id === selectedPlaylist ? listeningPlaylist : null,
+    pauseLounge: () => $("player").player?.pause(),
+});
 
 async function loadRooms() {
     try {
@@ -146,11 +153,13 @@ function enterRoom(room, name) {
     $("player").replaceChildren(el("p", "", "♫ 플레이리스트를 선택해주세요."));
     renderPlaylists();
     connection.join(room);
+    listenRooms.setLounge(room);
 }
 function leaveRoom() {
     closeAiResult();
     setAiMode(false);
     connection.leave();
+    listenRooms.clear();
     currentRoom = null;
     refreshId++;
     roomPlaylists = [];

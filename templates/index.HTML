@@ -92,6 +92,12 @@
                 <p id="collect-feedback" class="feedback" role="status" aria-live="polite"></p>
                 <div id="player" class="player"><p>♫ 플레이리스트를 선택해주세요.</p></div>
                 <div class="share-actions"><button class="primary" id="share-btn" type="button">내 플레이리스트 공유</button><button class="secondary" id="create-btn" type="button">+ 새로 만들기</button></div>
+                <section class="listen-rooms" aria-labelledby="listen-rooms-heading">
+                    <div class="listen-rooms-head"><div><div class="eyebrow">LISTEN TOGETHER</div><h3 id="listen-rooms-heading">함께 듣기 방</h3></div><button class="primary" id="listen-room-create" type="button">선택한 목록으로 방 만들기</button></div>
+                    <p class="muted">방장이 재생·일시정지·곡 넘김을 하면 모든 참여자의 플레이어가 같은 위치로 맞춰집니다.</p>
+                    <ul id="listen-room-list" class="listen-room-list"></ul>
+                    <p id="listen-room-feedback" class="feedback" role="status" aria-live="polite"></p>
+                </section>
             </section>
             <aside class="panel chat" aria-labelledby="chat-heading">
                 <div class="chat-room-tabs" role="tablist" aria-label="채팅 라운지 선택">
@@ -128,7 +134,7 @@
 <dialog id="create-dialog"><form id="create-form">
     <h2>플레이리스트 만들기</h2><p class="muted">내 계정에 저장하고 현재 라운지에도 공유합니다.</p>
     <label for="playlist-title">플레이리스트 이름</label><input id="playlist-title" maxlength="60" required placeholder="예: 밤 산책의 리듬">
-    <section class="youtube-import" aria-label="유튜브 곡 정보 가져오기"><label for="create-import-url">유튜브 영상·재생목록에서 곡 정보 가져오기</label><div class="import-controls"><input id="create-import-url" type="url" maxlength="2048" placeholder="https://www.youtube.com/playlist?list=…"><button type="button" class="primary" id="create-import-button">곡 정보 가져오기</button></div><p class="muted">공개 영상·재생목록에서 최대 100곡을 가져옵니다. 저장 후 MP3로 감상하세요.</p><p id="create-import-feedback" class="feedback" role="status" aria-live="polite"></p></section>
+    <section class="youtube-import" aria-label="유튜브 곡 정보 가져오기"><label for="create-import-url">유튜브 영상·재생목록에서 곡 정보 가져오기</label><div class="import-controls"><input id="create-import-url" type="url" maxlength="2048" placeholder="https://www.youtube.com/playlist?list=…"><button type="button" class="primary" id="create-import-button">곡 정보 가져오기</button></div><p class="muted">공개 영상·재생목록에서 최대 100곡을 가져옵니다. 저장 후 YouTube 공식 플레이어로 감상하세요.</p><p id="create-import-feedback" class="feedback" role="status" aria-live="polite"></p></section>
         <label for="playlist-songs">유튜브 링크 (한 줄에 한 곡, 최대 100곡)</label><textarea id="playlist-songs" rows="6" required placeholder="https://www.youtube.com/watch?v=…&#10;곡 이름 | https://youtu.be/…"></textarea>
     <p class="muted">곡 이름은 링크 앞에 ‘곡 이름 | 링크’ 형식으로 입력할 수 있어요.</p>
     <p id="create-feedback" class="feedback" role="status"></p>
@@ -136,6 +142,31 @@
 </form></dialog>
 <dialog id="share-dialog"><h2>내 플레이리스트 공유</h2><p class="muted">이 라운지에 공유할 목록을 선택하세요. 공유를 해제해도 내 계정에는 남습니다.</p><p id="share-feedback" class="feedback" role="status"></p><div id="share-list"></div><div class="dialog-actions"><a class="secondary" href="{{ url_for('mypage') }}">마이페이지에서 관리</a><button class="primary" id="share-close" type="button">완료</button></div></dialog>
 <dialog id="recommendation-detail" aria-labelledby="recommendation-detail-title"><div class="dialog-actions"><button type="button" class="secondary" id="recommendation-close">닫기</button></div><h2 id="recommendation-detail-title"></h2><p id="recommendation-detail-meta"></p><ol id="recommendation-detail-songs"></ol></dialog>
+<dialog id="listen-room-dialog" class="listen-room-dialog" aria-labelledby="listen-room-title">
+    <div class="listen-room-head">
+        <div><div class="eyebrow">LISTEN TOGETHER</div><h2 id="listen-room-title"></h2><p id="listen-room-meta" class="muted"></p></div>
+        <div class="listen-room-actions"><button id="listen-room-close" class="secondary" type="button" hidden>방 종료</button><button id="listen-room-leave" class="secondary" type="button">나가기</button></div>
+    </div>
+    <div class="listen-room-body">
+        <section class="listen-room-main" aria-label="함께 듣는 곡">
+            <div id="listen-room-stage" class="player-stage"></div>
+            <button id="listen-room-join" class="primary listen-room-join" type="button">▶ 참여하고 듣기</button>
+            <p id="listen-room-now" class="now-playing"></p>
+            <div class="player-controls" id="listen-room-controls" role="group" aria-label="방장 재생 조작"><button id="listen-room-prev" class="secondary" type="button">← 이전</button><button id="listen-room-toggle" class="primary" type="button">▶ 재생</button><button id="listen-room-next" class="secondary" type="button">다음 →</button></div>
+            <p id="listen-room-status" class="feedback" role="status" aria-live="polite"></p>
+            <h3>다음 곡</h3>
+            <ol id="listen-room-queue" class="track-list"></ol>
+            <p class="muted playback-help">YouTube 공식 플레이어로 재생합니다. 음원은 서버에 저장되지 않으며, 영상의 저작권은 각 업로더에게 있습니다.</p>
+        </section>
+        <aside class="listen-room-side" aria-label="참여자와 방 채팅">
+            <h3>참여자 <span id="listen-room-count" class="count-badge">0명</span></h3>
+            <ul id="listen-room-people" class="listen-room-people"></ul>
+            <h3>방 채팅</h3>
+            <div id="listen-room-messages" class="chat-messages listen-room-messages" role="log" aria-live="polite" aria-label="방 채팅 메시지"></div>
+            <form id="listen-room-chat" class="chat-composer"><input id="listen-room-input" maxlength="300" required placeholder="같이 듣는 사람들에게 한마디…" aria-label="방 채팅 메시지"><button type="submit" class="send" aria-label="방 채팅 보내기">↑</button></form>
+        </aside>
+    </div>
+</dialog>
 <footer>© MUSIC LOUNGE · Find your vibe, share your sound.</footer>
 </body>
 </html>

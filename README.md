@@ -14,6 +14,7 @@
 - **실시간 소통**: SSE 기반 메인 라운지 채팅·참여자·공유 목록 변경 알림, 계정별 참여 인원 표시, 한국 시간 기준 채팅 날짜 구분선
 - **YouTube 가져오기·재생**: 공식 oEmbed로 공개 영상·재생목록의 곡 정보 가져오기, 공식 IFrame 플레이어로 재생(외부 재생이 막힌 영상은 제외)
 - **현재 재생 UI**: NOW LISTENING에서 선택한 플레이리스트 표시, 재생·일시정지, 재생 위치 이동, 세로 슬라이더로 음량 조절. 청취자 목록과 개별 라운지 채팅은 UI만 구성
+- **함께 듣기 방**: 라운지에서 플레이리스트로 방을 열면 방장의 재생·일시정지·곡 넘김이 모든 참여자의 YouTube 플레이어에 실시간으로 맞춰짐. 참여자 목록과 방 채팅 ([함께 듣기 방](#함께-듣기-방))
 - **AI 노래 추천**: 내 플레이리스트 기반 비슷한 곡 추천, Ollama 기반 분위기 추천. 실존하는 곡만 표시하고 결과는 요청한 사람에게만 보임 ([AI 노래 추천](#ai-노래-추천))
 - **플레이리스트 찾기·수집**: 노래 제목이나 가수로 곡을 골라 그 곡들이 담긴 플레이리스트를 찾고, 마음에 드는 목록을 내 계정에 수집 ([플레이리스트 찾기·수집](#플레이리스트-찾기수집))
 
@@ -130,6 +131,23 @@ https://www.youtube.com/watch?v=M7lc1UVf-VE
 
 **개별 라운지 채팅 UI**: 폴더 형태의 탭으로 메인 라운지와 개별 라운지 화면을 전환합니다. 개별 라운지에는 선택한 플레이리스트 이름과 메인 라운지와 같은 스타일의 입력창·전송 버튼을 표시합니다. 같은 플레이리스트를 듣는 사람끼리 대화하는 공간을 위한 UI이며, 개별 라운지 생성·메시지 전송·실시간 수신은 아직 연결하지 않았습니다. 기존 메인 라운지 채팅은 계속 동작합니다.
 
+### 함께 듣기 방
+
+라운지 가운데 **함께 듣기 방** 영역에서 사용합니다.
+
+1. 위에서 플레이리스트를 선택하고 **선택한 목록으로 방 만들기**를 누릅니다. 내 플레이리스트나 이 라운지에 공유된 플레이리스트만 쓸 수 있습니다.
+2. 같은 라운지의 다른 사람에게 방 목록이 실시간으로 나타나고, **입장**을 누르면 방 화면이 열립니다.
+3. 처음에는 **▶ 참여하고 듣기**를 한 번 눌러야 합니다(브라우저 자동재생 정책).
+4. 방장의 재생·일시정지·이전/다음 곡은 모든 참여자에게 반영됩니다. 참여자는 재생을 조작할 수 없고 방장을 따라갑니다. 방장이 방을 종료하면 참여자에게 안내 후 방이 닫힙니다.
+
+**동기화 방식.** 서버는 영상 파일을 다루지 않고 "마지막 조작 시점의 재생 위치(`current_position_sec`)와 그 시각(`synced_at`)"만 저장해 SSE로 중계합니다.
+
+- 각 브라우저는 `예상 위치 = 위치 + (서버 기준 현재 시각 − synced_at)`(재생 중일 때만)을 계산합니다. 사용자 PC 시계가 틀려도 되도록, 응답의 `server_time`으로 서버와의 시계 차이를 보정합니다.
+- 2초마다 실제 위치와 예상 위치를 비교해 1.5초 넘게 어긋나면 맞춥니다. 참여자는 예상 위치로 이동하고, 방장은 자기 실제 위치(버퍼링으로 밀렸거나 플레이어에서 직접 탐색한 위치)를 서버에 보내 모두를 다시 맞춥니다.
+- 서버가 보낸 상태를 적용하는 직후 1.2초 동안은 방장의 플레이어 이벤트를 다시 보내지 않아, 이벤트가 서로 되돌아오며 반복되지 않게 합니다.
+- 곡이 끝나면 방장의 플레이어가 다음 곡을 요청하고, 영상 정보가 없는 곡과 외부 재생이 막힌 영상은 건너뜁니다.
+- 아무도 없는 채로 10분 넘게 조작이 없던 방은 목록을 불러올 때 자동으로 닫힙니다.
+
 ### 플레이리스트 찾기·수집
 
 메인 화면의 **Find your perfect mix.** 영역에서 사용합니다. 로그인 없이 검색할 수 있고, 수집은 로그인이 필요합니다.
@@ -159,12 +177,14 @@ https://www.youtube.com/watch?v=M7lc1UVf-VE
 | `playlists` | 소유자, 제목, 곡·공유 라운지 JSON(수집한 목록은 원본 정보 `collected_from` 포함), 좋아요 수, 생성·수정 시각 |
 | `playlist_likes` | 계정별 좋아요 매핑 |
 | `messages` | 라운지별 최근 채팅 100개 |
+| `playlist_rooms` | 함께 듣기 방: 라운지, 플레이리스트, 방장, 현재 곡 인덱스·영상 ID, 재생 위치·재생 여부·기준 시각(`synced_at`), 상태 |
+| `room_messages` | 함께 듣기 방 채팅 |
 
 좋아요 수와 목록 수정 시각은 SQLite 트리거로 갱신합니다. 비밀번호는 Werkzeug 해시로 저장합니다.
 
 브라우저의 `EventSource`가 참여자·메시지·공유 변경을 SSE로 받습니다. 메시지 작성과 청취 상태 변경은 인증된 HTTP POST를 사용합니다. 같은 계정의 여러 탭은 라운지별 한 명으로 집계하며, 재연결 시 스냅샷을 받습니다. 네트워크 단절 감지에는 heartbeat 전송까지 시간이 걸릴 수 있습니다.
 
-SSE 이벤트는 `snapshot`, `presence`, `message`, `playlists_changed`, `closed`입니다. 연결 상태는 프로세스 메모리에 있으므로 **단일 웹 프로세스**를 전제로 합니다. 다중 worker·서버에는 Redis 같은 공통 상태·pub/sub 계층이 필요합니다. 프록시를 추가하면 SSE 버퍼링을 끄고 장기 연결을 허용해야 합니다. 청취 상태 보고는 유지되지만 현재 청취자 목록 UI에는 연결하지 않았습니다.
+라운지 SSE 이벤트는 `snapshot`, `presence`, `message`, `playlists_changed`, `playlist_rooms_changed`(방 개설·종료), `closed`입니다. 함께 듣기 방 SSE 이벤트는 `room_snapshot`, `room_sync`, `room_presence`, `room_message`, `room_closed`입니다. 연결 상태는 프로세스 메모리에 있으므로 **단일 웹 프로세스**를 전제로 합니다. 다중 worker·서버에는 Redis 같은 공통 상태·pub/sub 계층이 필요합니다. 프록시를 추가하면 SSE 버퍼링을 끄고 장기 연결을 허용해야 합니다. 청취 상태 보고는 유지되지만 현재 청취자 목록 UI에는 연결하지 않았습니다.
 
 ### 곡 정보와 재생
 
@@ -221,6 +241,7 @@ MUSIC-LOUNGE/
 ├── tests/
 │   ├── test_recommend.py        # AI 노래 추천 자동화 테스트
 │   ├── test_import.py           # oEmbed 곡 정보 가져오기 테스트
+│   ├── test_rooms.py            # 함께 듣기 방 권한·재생 제어·동기화 테스트
 │   └── test_discovery.py        # 플레이리스트 찾기·수집 자동화 테스트
 ├── templates/
 │   ├── index.HTML               # 메인·라운지 화면 (확장자 대문자)
@@ -266,6 +287,12 @@ MUSIC-LOUNGE/
 | `POST` | `/api/rooms/<room>/listening` | `{connection, playlist_id}` 청취 목록 알림 |
 | `POST` | `/api/rooms/<room>/leave` | `{connection}` 연결 퇴장 |
 | `POST` | `/api/rooms/<room>/ai-recommend` | `{request?}` AI 노래 추천, 요청자에게만 응답 |
+| `GET, POST` | `/api/rooms/<room>/playlist-rooms` | 라운지의 함께 듣기 방 목록 조회, `{playlist_id, title?}` 방 만들기 |
+| `GET, DELETE` | `/api/playlist-rooms/<id>` | 방 상세(현재 곡·동기화 위치·대기열·참여자·`server_time`), 방장의 방 종료 |
+| `POST` | `/api/playlist-rooms/<id>/control` | 방장 전용 `{action: play·pause·seek·next_track·prev_track·change_track, position_sec?, track_index?}` |
+| `GET, POST` | `/api/playlist-rooms/<id>/messages` | 방 채팅 조회·전송 |
+| `GET` | `/api/playlist-rooms/<id>/events?connection=<token>` | 방 SSE 연결 |
+| `POST` | `/api/playlist-rooms/<id>/leave` | `{connection}` 방 퇴장 |
 | `GET` | `/api/discovery/songs?q=검색어` | DB에 담긴 곡을 제목·가수로 검색, 최대 10곡 |
 | `GET` | `/api/discovery/playlists?first=&second=&third=` | 선택한 1~3곡(영상 ID)이 모두 담긴 플레이리스트, 좋아요 순 최대 30개 |
 | `POST` | `/api/discovery/playlists/<id>/collect` | 플레이리스트를 수집한 플레이리스트로 복사 |
@@ -331,7 +358,7 @@ Compose 설정 문법을 확인합니다.
 docker compose config --quiet
 ```
 
-AI 노래 추천, 곡 정보 가져오기, 플레이리스트 찾기·수집의 자동화 테스트는 다음 명령으로 실행합니다. iTunes·oEmbed·Ollama는 가짜 응답으로, DB는 임시 파일로 대체하므로 네트워크 없이 실행됩니다.
+AI 노래 추천, 곡 정보 가져오기, 함께 듣기 방, 플레이리스트 찾기·수집의 자동화 테스트는 다음 명령으로 실행합니다. iTunes·oEmbed·Ollama는 가짜 응답으로, DB는 임시 파일로 대체하므로 네트워크 없이 실행됩니다.
 
 ```sh
 python -m unittest discover -s tests -v
@@ -369,7 +396,7 @@ README는 PR의 계획 문구보다 **현재 파일에 구현된 동작**을 우
 | [#18](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/18) | 플레이리스트 찾기 화면 |
 | [#21](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/21) | 플레이리스트 찾기·수집 API, 수집한 플레이리스트(원본 정보 표시, 수정·공유 제한), 라운지·마이페이지 수집 표시, 찾기·수집 테스트 |
 
-함께 듣기 DB 확장 [PR #17](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/17)은 병합 없이 닫혀 있어 해당 PR의 추가 테이블을 현재 스키마로 기술하지 않습니다.
+함께 듣기 DB 확장 [PR #17](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/17)은 병합 없이 닫혔고, 현재의 `playlist_rooms`·`room_messages` 테이블과 방 API는 이후 `develop`에 반영된 코드 기준입니다.
 
 ## 기여
 
