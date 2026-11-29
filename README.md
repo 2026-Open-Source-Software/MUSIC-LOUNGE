@@ -2,7 +2,6 @@
 
 장르별 라운지에서 YouTube 플레이리스트를 공유하고 실시간으로 대화하는 웹 앱입니다. Flask와 SQLite를 사용하며, 음악은 **YouTube 공식 임베드 플레이어(IFrame Player API)** 로 재생합니다. 서버는 음원을 내려받거나 저장하지 않습니다([저작권과 콘텐츠 정책](#저작권과-콘텐츠-정책)).
 
-- 작업 저장소: [leetaegyeong126/MUSIC-LOUNGE](https://github.com/leetaegyeong126/MUSIC-LOUNGE)
 - 원본 프로젝트: [2026-Open-Source-Software/MUSIC-LOUNGE](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE)
 
 ## 주요 기능
@@ -23,7 +22,7 @@
 Docker와 Docker Compose를 사용할 수 있는 환경에서 실행합니다.
 
 ```sh
-git clone https://github.com/leetaegyeong126/MUSIC-LOUNGE.git
+git clone https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE.git
 cd MUSIC-LOUNGE
 docker compose up --build -d
 ```
@@ -65,7 +64,7 @@ flowchart LR
 | `ollama` | `music-lounge-ollama` | AI 노래 추천의 분위기 추천에 쓰는 로컬 LLM 서버 | 없음 (내부망 `ollama:11434`) | `ollama_models:/root/.ollama` |
 | `ollama-pull` | `music-lounge-ollama-pull` | `ollama`가 준비되면 모델을 내려받고 종료. 이미 받은 모델은 다시 받지 않음 | 없음 | 없음 |
 
-**SQLite는 `web` 프로세스가 직접 사용하는 파일 DB입니다.** `db` 컨테이너는 `tail -f /dev/null`로 유지되며 MySQL·PostgreSQL 같은 DB 서버를 실행하지 않습니다. Nginx 컨테이너도 현재 구성에는 없습니다.
+**SQLite는 `web` 프로세스가 직접 사용하는 파일 DB입니다.** `db` 컨테이너는 `tail -f /dev/null`로 유지되며 MySQL·PostgreSQL 같은 DB 서버를 실행하지 않습니다.
 
 Compose에서는 DB가 `/app/instance/lounge.sqlite3`에 저장됩니다. 이 경로는 이름 있는 `db_data` 볼륨에 연결되므로 호스트 프로젝트의 `instance/`와는 별개입니다. 음원 파일은 어디에도 저장하지 않습니다.
 
@@ -373,8 +372,6 @@ python -m unittest discover -s tests -v
 | Docker Compose 설정 검사 | `compose-config.yml` | 기본·GPU 합친 설정 `config --quiet`, 서비스 4개 존재 확인 |
 | 웹 이미지 빌드 검사 | `docker-build-web.yml` | 루트 `Dockerfile` 빌드 후 `import app` 확인 |
 | 의존성 보안 점검 | `dependency-audit.yml` | `pip-audit`로 알려진 취약점 점검 |
-
-기존 README에서 안내하던 `tests/test_media.py`와 인증·채팅·미디어 통합 테스트는 저장소에서 확인되지 않으므로 실행·통과를 보장하지 않습니다.
 
 실행 후 메인·로그인·마이페이지를 확인하고, 실제 YouTube 가져오기·임베드 재생·여러 브라우저의 SSE 채팅은 해당 실행 환경에서 별도로 확인해야 합니다.
 
