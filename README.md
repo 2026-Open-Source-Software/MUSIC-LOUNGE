@@ -2,10 +2,7 @@
 
 장르별 라운지에서 YouTube 플레이리스트를 공유하고 실시간으로 대화하는 웹 앱입니다. Flask와 SQLite를 사용하며, 음악은 **YouTube 공식 임베드 플레이어(IFrame Player API)** 로 재생합니다. 서버는 음원을 내려받거나 저장하지 않습니다([저작권과 콘텐츠 정책](#저작권과-콘텐츠-정책)).
 
-- 작업 저장소: [leetaegyeong126/MUSIC-LOUNGE](https://github.com/leetaegyeong126/MUSIC-LOUNGE)
 - 원본 프로젝트: [2026-Open-Source-Software/MUSIC-LOUNGE](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE)
-
-이 문서는 `develop`에 반영된 코드와 설정을 기준으로 합니다. 원본 프로젝트 PR의 반영 범위는 아래 [PR 반영 기준](#pr-반영-기준)에 정리했습니다.
 
 ## 주요 기능
 
@@ -25,7 +22,7 @@
 Docker와 Docker Compose를 사용할 수 있는 환경에서 실행합니다.
 
 ```sh
-git clone https://github.com/leetaegyeong126/MUSIC-LOUNGE.git
+git clone https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE.git
 cd MUSIC-LOUNGE
 docker compose up --build -d
 ```
@@ -67,7 +64,7 @@ flowchart LR
 | `ollama` | `music-lounge-ollama` | AI 노래 추천의 분위기 추천에 쓰는 로컬 LLM 서버 | 없음 (내부망 `ollama:11434`) | `ollama_models:/root/.ollama` |
 | `ollama-pull` | `music-lounge-ollama-pull` | `ollama`가 준비되면 모델을 내려받고 종료. 이미 받은 모델은 다시 받지 않음 | 없음 | 없음 |
 
-**SQLite는 `web` 프로세스가 직접 사용하는 파일 DB입니다.** `db` 컨테이너는 `tail -f /dev/null`로 유지되며 MySQL·PostgreSQL 같은 DB 서버를 실행하지 않습니다. Nginx 컨테이너도 현재 구성에는 없습니다.
+**SQLite는 `web` 프로세스가 직접 사용하는 파일 DB입니다.** `db` 컨테이너는 `tail -f /dev/null`로 유지되며 MySQL·PostgreSQL 같은 DB 서버를 실행하지 않습니다.
 
 Compose에서는 DB가 `/app/instance/lounge.sqlite3`에 저장됩니다. 이 경로는 이름 있는 `db_data` 볼륨에 연결되므로 호스트 프로젝트의 `instance/`와는 별개입니다. 음원 파일은 어디에도 저장하지 않습니다.
 
@@ -251,10 +248,11 @@ MUSIC-LOUNGE/
 │   ├── app.js                   # 라운지 화면 동작
 │   ├── style.css                # 공통 스타일
 │   ├── css/                     # 홈·로그인·마이페이지·공통 화면 스타일
-│   ├── js/                      # API/SSE·YouTube 플레이어·가져오기·계정·플레이리스트 찾기·수집 UI
+│   ├── js/                      # API/SSE·YouTube 플레이어·가져오기·계정·플레이리스트 찾기·수집·함께 듣기 방 UI
 │   └── backgrounds/             # 라운지 배경 이미지
 ├── docs/
-│   └── music_lounge_db_api.md    # DB/API 상세 참고 명세
+│   ├── music_lounge_db_api.md   # DB/API 상세 참고 명세
+│   └── room_system_명세서_참고용.md # 함께 듣기 방 설계 참고 명세
 ├── Dockerfile
 ├── docker-compose.yml
 ├── docker-compose.gpu.yml       # 선택: Ollama NVIDIA GPU 설정
@@ -375,28 +373,9 @@ python -m unittest discover -s tests -v
 | 웹 이미지 빌드 검사 | `docker-build-web.yml` | 루트 `Dockerfile` 빌드 후 `import app` 확인 |
 | 의존성 보안 점검 | `dependency-audit.yml` | `pip-audit`로 알려진 취약점 점검 |
 
-기존 README에서 안내하던 `tests/test_media.py`와 인증·채팅·미디어 통합 테스트는 저장소에서 확인되지 않으므로 실행·통과를 보장하지 않습니다.
-
 실행 후 메인·로그인·마이페이지를 확인하고, 실제 YouTube 가져오기·임베드 재생·여러 브라우저의 SSE 채팅은 해당 실행 환경에서 별도로 확인해야 합니다.
 
 현재 Docker CMD는 Flask 개발 서버를 사용합니다. 운영 배포 시 서버 실행 방식·접근 제어를 별도로 구성해야 합니다.
-
-## PR 반영 기준
-
-README는 PR의 계획 문구보다 **현재 파일에 구현된 동작**을 우선합니다. 원본 프로젝트의 다음 PR과 로컬 이력을 대조했습니다.
-
-| PR | 현재 문서에 반영한 내용 |
-| --- | --- |
-| [#5](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/5) | yt-dlp 검색·스트리밍 API 서버 (이후 저작권 개선으로 제거) |
-| [#8](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/8) · [#9](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/9) · [#10](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/10) | 인프라·백엔드 서비스·프론트엔드 기본 구성 |
-| [#13](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/13) | web / ytdlp-server / db 3개 컨테이너, 공유 볼륨 (ytdlp-server는 이후 제거) |
-| [#14](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/14) | SQLite 스키마 개선, lounges 조회, DB/API 문서 |
-| [#15](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/15) | 메인·로그인·마이페이지 UI 개편, 미사용 파일 정리 |
-| [#16](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/16) | AI 노래 추천, 미디어 서버 관련곡 API(`/api/related`), Ollama 컨테이너(모델 자동 다운로드, 선택형 GPU 설정), 추천 테스트 |
-| [#18](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/18) | 플레이리스트 찾기 화면 |
-| [#21](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/21) | 플레이리스트 찾기·수집 API, 수집한 플레이리스트(원본 정보 표시, 수정·공유 제한), 라운지·마이페이지 수집 표시, 찾기·수집 테스트 |
-
-함께 듣기 DB 확장 [PR #17](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE/pull/17)은 병합 없이 닫혔고, 현재의 `playlist_rooms`·`room_messages` 테이블과 방 API는 이후 `develop`에 반영된 코드 기준입니다.
 
 ## 기여
 
