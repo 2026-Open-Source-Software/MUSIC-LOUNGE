@@ -237,8 +237,11 @@ dialog { width: min(560px, 94vw); }
 .youtube-import .muted { font-size: 12px; line-height: 1.8; }
 .youtube-import .feedback:empty { display: none; }
 .track-artist { display: block; color: #687a63; font-size: 12px; }
-.mp3-controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0 12px; }
-.mp3-audio { display: block; width: 100%; margin: 16px 0; }
+.player-controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0 12px; }
+.player-stage { margin: 16px 0; }
+.yt-frame { position: relative; width: 100%; max-width: 640px; aspect-ratio: 16 / 9; min-height: 200px; border-radius: 12px; overflow: hidden; background: #000; }
+.yt-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.yt-offscreen { position: fixed; left: -10000px; top: 0; width: 200px; height: 200px; overflow: hidden; }
 .now-playing { color: #315f52; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .library-player { background: #edf2e7; border: 1px solid #d1dfc8; border-radius: 12px; padding: 16px; margin-top: 18px; }
 @media (max-width: 540px) { .import-controls { flex-direction: column; } }

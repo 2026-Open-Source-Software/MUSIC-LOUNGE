@@ -21,10 +21,6 @@ jobs:
           - label: 웹 앱
             file: requirements.txt
             blocking: true
-          # 미디어 서버는 고정 버전(flask 3.0.2 등)에 알려진 취약점이 있어 결과만 보고합니다.
-          - label: 미디어 서버
-            file: ytdlp_server/requirements.txt
-            blocking: false
     continue-on-error: ${{ !matrix.target.blocking }}
     steps:
       - name: 코드 가져오기

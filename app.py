@@ -8,7 +8,6 @@ from flask import (
     url_for,
     Response,
     stream_with_context,
-    send_file,
 )
 import os
 import re
@@ -26,7 +25,6 @@ import playlist_service as library
 import discovery_service
 from realtime import RoomHub, encode_event
 import youtube_import
-import audio_service
 import recommend_service
 
 init_db()
@@ -316,42 +314,13 @@ def import_youtube():
     return jsonify(youtube_import.extract(body().get('url')))
 
 
-def accessible_track(playlist_id, video_id):
-    p = next((p for p in library.saved_playlists() if p['id'] == playlist_id), None)
-    if not p:
-        return False
-    is_owner = (
-        p.get('owner_pk') == session.get('user_pk')
-        or p.get('owner_id') == session.get('user_id')
-    )
-    if not is_owner and not p.get('shared_rooms'):
-        return False
-    return any(isinstance(song, dict) and song.get('video_id') == video_id for song in p['songs'])
-
-
-@app.route('/api/playlists/<int:playlist_id>/audio/<video_id>', methods=['GET', 'POST'])
-def track_audio(playlist_id, video_id):
+@app.post('/api/import/videos')
+def import_youtube_videos():
+    """브라우저가 공식 IFrame 플레이어로 읽은 재생목록 영상 ID들의 제목·채널명(oEmbed)."""
     if not session.get('user_pk'):
         return auth_error()
-    if not accessible_track(playlist_id, video_id):
-        return jsonify({'error': '재생할 곡을 찾을 수 없습니다.'}), 404
-    info = audio_service.prepare(video_id) if request.method == 'POST' else audio_service.status(video_id)
-    if info['state'] == 'ready':
-        info['url'] = url_for('audio_file', playlist_id=playlist_id, video_id=video_id)
-    return jsonify(info), 202 if info['state'] == 'preparing' else 200
-
-
-@app.get('/api/playlists/<int:playlist_id>/audio/<video_id>/file')
-def audio_file(playlist_id, video_id):
-    if not session.get('user_pk'):
-        return auth_error()
-    if not accessible_track(playlist_id, video_id):
-        return jsonify({'error': '재생할 곡을 찾을 수 없습니다.'}), 404
-    if audio_service.status(video_id)['state'] != 'ready':
-        return jsonify({'error': 'MP3가 아직 준비되지 않았습니다.'}), 409
-    response = send_file(audio_service.audio_path(video_id), mimetype='audio/mpeg', conditional=True)
-    response.headers['Cache-Control'] = 'private, no-store'
-    return response
+    data = body()
+    return jsonify(youtube_import.import_videos(data.get('video_ids'), data.get('playlist_id')))
 
 
 @app.get('/api/rooms')

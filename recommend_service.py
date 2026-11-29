@@ -3,24 +3,28 @@
 The lounge the user is in plays no part (no genre, no lounge playlists, no chat), so it never
 narrows the songs: the same user gets the same kind of recommendations in every lounge.
 
-"Really exists" means: the song is in a music catalog (iTunes Search API, no key needed) AND there is
-a YouTube video whose title carries that catalog title and artist, so it can be saved and played
-with the existing MP3 pipeline. The title/artist shown are always the catalog's, never the
-LLM's or a raw YouTube title. A song that cannot be confirmed is never shown.
+"Really exists" means: the song is in a music catalog (iTunes Search API, no key needed). The
+title/artist shown are always the catalog's, never the LLM's or a raw YouTube title. A song that
+cannot be confirmed is never shown.
+
+YouTube is never scraped or searched (copyright and YouTube Terms of Service): a recommendation is
+playable only when a video that carries the catalog title and artist is already registered in one of
+our playlists. Otherwise it comes with a link to YouTube's own search page instead of a video.
 
 Two ways to find candidates:
 
 1. No request text -> "related" mode
    Base songs come from the database: the user's own playlists and playlists the user liked.
-   For each base song, YouTube Mix
-   (YouTube's own "up next" radio, via the yt-dlp server) and songs saved together with it in our
-   playlists are scored. Candidates are confirmed in score order until enough are found.
+   For each base song, songs saved together with it in our playlists are scored. Candidates are
+   confirmed in score order until enough are found. If none can be confirmed, request mode runs
+   with an empty request (the LLM proposes songs in the style of the base songs).
 
 2. Request text ("비 오는 날 듣기 좋은 노래") -> "request" mode
    A local LLM (Ollama) proposes title/artist pairs from the request and the user's base songs.
    With no request and no base songs, it proposes widely loved songs. Each is looked up in the catalog; if the
    proposed song is not there but the search returns another real song, that real song is used
-   (which song comes out matters less than that it exists). Then a matching YouTube video is found.
+   (which song comes out matters less than that it exists). Then a matching video already registered
+   in our playlists is looked up.
 
 Nothing is filtered out on purpose: songs the user already has may be recommended again.
 The result is returned only to the requesting user; nothing is saved or published to the room.
@@ -34,6 +38,7 @@ import re
 import threading
 import time
 from collections import deque
+from urllib.parse import urlencode
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -45,7 +50,6 @@ log = logging.getLogger(__name__)
 
 RECOMMEND_COUNT = 6
 SEED_COUNT = 3
-MIX_LIMIT = 15
 MAX_RELATED_CHECKS = 14
 LLM_CANDIDATES = 8
 MAX_HINT_LENGTH = 100
@@ -163,8 +167,6 @@ def clean_text(value, limit):
     return re.sub(r'\s+', ' ', text).strip()[:limit]
 
 
-def _ytdlp_url():
-    return os.environ.get('YTDLP_SERVER_URL', 'http://ytdlp-server:5001').rstrip('/')
 
 
 # ---- text matching ------------------------------------------------------------------------------
@@ -378,70 +380,26 @@ def pick_seeds(seed_pool, count=SEED_COUNT, rng=random):
     return seeds
 
 
-# ---- YouTube (through the yt-dlp server) -------------------------------------------------------
+# ---- public tracks -----------------------------------------------------------------------------
 
-def _track_from_youtube(item):
-    vid = item.get('id') if isinstance(item, dict) else None
-    if not isinstance(vid, str) or not VIDEO_ID.fullmatch(vid):
-        return None
-    title = item.get('title')
-    duration = item.get('duration')
-    return {
-        'video_id': vid,
-        'url': f'https://www.youtube.com/watch?v={vid}',
-        'title': clean_text(title, 120) if isinstance(title, str) and title.strip() else f'YouTube · {vid}',
-        'artist': clean_text(item.get('uploader') or '', 200),
-        'duration': int(duration) if isinstance(duration, (int, float)) and 0 <= duration <= 604800 else 0,
-    }
-
-
-def fetch_related(video_id):
-    """YouTube Mix for one video. Returns [] when YouTube cannot be reached."""
-    try:
-        response = requests.get(
-            f'{_ytdlp_url()}/api/related',
-            params={'video_id': video_id, 'limit': MIX_LIMIT},
-            timeout=_env_float('AI_YOUTUBE_TIMEOUT', 45),
-        )
-        if response.status_code != 200:
-            _debug('related failed', video_id, response.status_code)
-            return []
-        items = response.json()
-    except (requests.RequestException, ValueError) as error:
-        _debug('related failed', video_id, type(error).__name__)
-        return []
-    if not isinstance(items, list):
-        return []
-    return [t for t in (_track_from_youtube(i) for i in items) if t]
-
-
-def search_youtube(query, limit=5):
-    """YouTube search results, or None when YouTube cannot be reached."""
-    try:
-        response = requests.get(
-            f'{_ytdlp_url()}/api/search',
-            params={'q': query, 'limit': limit},
-            timeout=_env_float('AI_YOUTUBE_TIMEOUT', 45),
-        )
-        if response.status_code != 200:
-            return None
-        items = response.json()
-    except (requests.RequestException, ValueError):
-        return None
-    return items if isinstance(items, list) else None
+def youtube_search_url(song):
+    return 'https://www.youtube.com/results?' + urlencode({'search_query': f'{song["artist"]} {song["title"]}'})
 
 
 def _public_track(video, song, reasons):
-    """A confirmed song: catalog title/artist + the YouTube video that plays it."""
-    return {
-        'video_id': video['video_id'],
-        'url': f'https://www.youtube.com/watch?v={video["video_id"]}',
+    """A confirmed song: catalog title/artist + a registered video that plays it, or a YouTube search link."""
+    track = {
         'title': song['title'],
         'artist': song['artist'],
-        'duration': video.get('duration') or 0,
         'reasons': reasons[:2],
         'verified': True,
     }
+    if video:
+        track.update(video_id=video['video_id'], url=f'https://www.youtube.com/watch?v={video["video_id"]}',
+                     duration=video.get('duration') or 0, playable=True)
+    else:
+        track.update(video_id=None, url=None, duration=0, playable=False, search_url=youtube_search_url(song))
+    return track
 
 
 # ---- confirming songs ---------------------------------------------------------------------------
@@ -473,22 +431,20 @@ def confirm_candidate(candidate):
     return same or songs[0]
 
 
-def find_video(song):
-    """A YouTube video that plays this catalog song, or None. False when YouTube cannot be reached."""
-    results = search_youtube(f'{song["artist"]} {song["title"]}')
-    if results is None:
-        return False
-    for item in results:
-        video = _track_from_youtube(item)
-        if video and video_matches(song, item.get('title') or '', item.get('uploader') or ''):
-            return video
+def find_in_library(song, playlists):
+    """A video already registered in our playlists that plays this catalog song, or None."""
+    for playlist in playlists:
+        for vid, track in playlist['tracks'].items():
+            if video_matches(song, track.get('title') or '', track.get('artist') or ''):
+                return {'video_id': vid, 'title': track.get('title') or '', 'artist': track.get('artist') or '',
+                        'duration': track.get('duration') or 0}
     return None
 
 
 # ---- related mode -------------------------------------------------------------------------------
 
 def rank_related(seeds, playlists):
-    """Score every candidate video. Returns (ranked candidates, mix_ok)."""
+    """Score every song saved together with a base song. Returns ranked candidates."""
     scores = {}
 
     def add(track, points, reason):
@@ -497,13 +453,8 @@ def rank_related(seeds, playlists):
         if reason not in entry['reasons']:
             entry['reasons'].append(reason)
 
-    with ThreadPoolExecutor(max_workers=SEED_COUNT) as pool:
-        mixes = list(pool.map(lambda s: fetch_related(s['video_id']), seeds))
-
-    for seed, mix in zip(seeds, mixes):
+    for seed in seeds:
         seed_title = clean_text(seed['track'].get('title', ''), 40)
-        for position, track in enumerate(mix):
-            add(track, 1.0 - position / max(len(mix), 1), f'‘{seed_title}’의 YouTube 관련곡')
         for playlist in playlists:
             if seed['video_id'] not in playlist['tracks']:
                 continue
@@ -511,14 +462,14 @@ def rank_related(seeds, playlists):
                 if vid != seed['video_id']:
                     track = playlist['tracks'][vid]
                     add({'artist': '', 'duration': 0, **track}, playlist['points'], f'‘{seed_title}’과 같은 플레이리스트에 담긴 곡')
-    ranked = sorted(scores.values(), key=lambda e: -e['score'])
-    return ranked, sum(1 for m in mixes if m)
+    seed_ids = {s['video_id'] for s in seeds}
+    return sorted((e for e in scores.values() if e['track']['video_id'] not in seed_ids), key=lambda e: -e['score'])
 
 
 def recommend_related(seeds, playlists, count=RECOMMEND_COUNT):
-    ranked, mix_ok = rank_related(seeds, playlists)
+    ranked = rank_related(seeds, playlists)
     songs, seen = [], set()
-    stats = {'mix_ok': mix_ok, 'mix_total': len(seeds), 'checked': 0, 'dropped': 0, 'unavailable': False}
+    stats = {'candidates': len(ranked), 'checked': 0, 'dropped': 0, 'unavailable': False}
     queue = ranked[:MAX_RELATED_CHECKS]
     with ThreadPoolExecutor(max_workers=3) as pool:
         while queue and len(songs) < count and not stats['unavailable']:
@@ -623,18 +574,18 @@ def call_ollama(messages):
         raise AIError('AI 응답을 읽지 못했어요. 다시 시도해주세요.')
 
 
-def recommend_by_request(hint, taste, count=RECOMMEND_COUNT):
+def recommend_by_request(hint, taste, playlists=(), count=RECOMMEND_COUNT):
     messages = build_messages(hint, taste)
     _debug('prompt:\n' + messages[1]['content'])
     candidates = parse_candidates(call_ollama(messages))
     _debug('model proposed:', '; '.join(f'{c["title"]} / {c["artist"]}' for c in candidates))
-    stats = {'proposed': len(candidates), 'checked': 0, 'dropped': 0, 'replaced': 0, 'unavailable': False, 'youtube_down': False}
+    stats = {'proposed': len(candidates), 'checked': 0, 'dropped': 0, 'replaced': 0, 'unavailable': False, 'unplayable': 0}
 
     def confirm(candidate):
         song = _safe(confirm_candidate, candidate)
         if song is _UNAVAILABLE or song is None:
             return candidate, song, None
-        return candidate, song, find_video(song)
+        return candidate, song, find_in_library(song, playlists)
 
     songs, seen, queue = [], set(), list(candidates)
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -647,9 +598,9 @@ def recommend_by_request(hint, taste, count=RECOMMEND_COUNT):
     if not songs:
         if stats['unavailable'] and not stats['checked']:
             raise AIError('음원 확인 서비스(iTunes)에 연결하지 못했어요. 1분쯤 뒤에 다시 시도해주세요.', 503)
-        if stats['youtube_down']:
-            raise AIError('YouTube 검색에 연결하지 못했어요. 잠시 후 다시 시도해주세요.', 503)
-        raise AIError('AI가 제안한 곡 중 실제 음원과 영상을 확인한 곡이 없어요. 다시 시도하거나 요청을 바꿔보세요.')
+        raise AIError('AI가 제안한 곡 중 실제 발매곡으로 확인된 곡이 없어요. 다시 시도하거나 요청을 바꿔보세요.')
+    # Songs that can be played right away come first.
+    songs.sort(key=lambda s: not s['playable'])
     return songs[:count], stats
 
 
@@ -658,14 +609,13 @@ def _collect(stats, seen, songs, candidate, song, video):
         stats['unavailable'] = True
         return
     stats['checked'] += 1
-    if video is False:
-        stats['youtube_down'] = True
     key = song and (_key(song['title']), _key(song['artist']))
-    if not song or not video or key in seen:
+    if not song or key in seen:
         stats['dropped'] += 1
         _debug(f'dropped: {candidate["title"]} / {candidate["artist"]} -> {song}')
         return
     seen.add(key)
+    stats['unplayable'] += not video
     replaced = not (_variants(candidate['title']) & _variants(song['title']))
     stats['replaced'] += replaced
     # A Korean title can come back under its English catalog name, so "replaced" may still be the same song.
@@ -695,12 +645,10 @@ def recommend(user_pk, hint, rng=random):
                 return {'mode': 'related', 'recommendations': songs, 'stats': stats, 'context': context}
             if stats['unavailable'] and not stats['checked']:
                 raise AIError('음원 확인 서비스(iTunes)에 연결하지 못했어요. 1분쯤 뒤에 다시 시도해주세요.', 503)
-            if not stats['mix_ok']:
-                raise AIError('YouTube에서 관련곡을 가져오지 못했어요. 잠시 후 다시 시도해주세요.', 503)
-            raise AIError('실제 음원으로 확인된 관련곡을 찾지 못했어요. 다시 시도하거나 분위기를 입력해보세요.')
+            # Not enough playlists that share songs yet: let the AI propose songs like the base songs.
 
         taste = [s['title'] for s in seed_info]
-        songs, stats = recommend_by_request(hint, taste)
+        songs, stats = recommend_by_request(hint, taste, playlists)
         return {'mode': 'request', 'recommendations': songs, 'stats': stats, 'context': context}
     finally:
         limiter.release()

@@ -1,6 +1,6 @@
 # 🎵 MUSIC LOUNGE 데이터베이스(DB) 및 API 통합 명세서
 
-본 문서는 **취향 기반 음악 라운지(MUSIC LOUNGE)** 프로젝트의 최신 백엔드(Flask + SQLite + `ytdlp-server`) 구현 기준 데이터베이스 스키마와 REST API / SSE 실시간 이벤트 명세를 정리한 통합 문서입니다.
+본 문서는 **취향 기반 음악 라운지(MUSIC LOUNGE)** 프로젝트의 최신 백엔드(Flask + SQLite, YouTube 공식 oEmbed·IFrame Player API) 구현 기준 데이터베이스 스키마와 REST API / SSE 실시간 이벤트 명세를 정리한 통합 문서입니다.
 
 ---
 
@@ -10,7 +10,7 @@
 * **DBMS**: SQLite (`PRAGMA foreign_keys = ON` 활성화)
 * **설계 핵심 방향**:
   1. 불필요한 세션(`sessions`) 및 개별 트랙(`tracks`, `playlist_tracks`) 테이블을 제거하고 핵심 테이블 중심으로 경량화했습니다.
-  2. 유튜브 메타데이터 및 수록곡 정보는 `yt-dlp`를 통해 추출한 후 `playlists` 테이블 내부에 JSON(`songs`) 형태로 직렬화하여 관리합니다.
+  2. 유튜브 곡 정보(제목·채널명)는 공식 oEmbed로 조회한 후 `playlists` 테이블 내부에 JSON(`songs`) 형태로 직렬화하여 관리합니다.
   3. 좋아요 증감(`likes`)과 플레이리스트 수정 시각(`updated_at`)은 **SQLite Trigger**를 통해 DB 레벨에서 자동 갱신됩니다.
 
 ### 1.2 전체 테이블 요약
@@ -137,7 +137,7 @@
     "error": "상세 에러 메시지 문자열"
   }
   ```
-  * 주요 상태 코드: `400 Bad Request`(입력값 오류), `401 Unauthorized`(비로그인), `403 Forbidden`(권한/출처 오류), `404 Not Found`(대상 없음), `409 Conflict`(미접속/미준비 상태), `422 Unprocessable Entity`(유효성 실패), `502/504`(외부 `ytdlp-server` 연동 오류)
+  * 주요 상태 코드: `400 Bad Request`(입력값 오류), `401 Unauthorized`(비로그인), `403 Forbidden`(권한/출처 오류), `404 Not Found`(대상 없음), `409 Conflict`(미접속/미준비 상태), `422 Unprocessable Entity`(유효성 실패), `502/504`(YouTube oEmbed 연동 오류)
 
 ---
 
@@ -163,10 +163,8 @@
 | **내 보관함** | `DELETE` | `/api/me/playlists/<id>` | 내 플레이리스트 삭제 | O |
 | **내 보관함** | `PUT` | `/api/me/playlists/<id>/share` | 내 플레이리스트의 특정 라운지 공유 설정/해제 | O |
 | **내 보관함** | `POST` | `/api/playlists/<id>/copy` | 타인의 공유 플레이리스트를 내 보관함으로 복제 | O |
-| **음원/유튜브** | `POST` | `/api/import` | 유튜브 영상/재생목록 URL에서 곡 메타데이터 추출 | O |
-| **음원/유튜브** | `GET` | `/api/youtube/search` | 유튜브 키워드 곡 검색 (`ytdlp-server` 프록시) | O |
-| **음원/유튜브** | `POST`, `GET` | `/api/playlists/<id>/audio/<video_id>` | MP3 변환 요청(`POST`) 및 변환 준비 상태 확인(`GET`) | O |
-| **음원/유튜브** | `GET` | `/api/playlists/<id>/audio/<video_id>/file` | 변환된 MP3 오디오 파일 스트리밍 (`Range` 지원) | O |
+| **유튜브** | `POST` | `/api/import` | 유튜브 영상 URL의 곡 정보(oEmbed). 재생목록 URL은 `playlist_id` 반환 | O |
+| **유튜브** | `POST` | `/api/import/videos` | 브라우저가 IFrame API로 읽은 재생목록 영상 ID들의 곡 정보 | O |
 | **통합 검색** | `GET` | `/api/search` | 제목, 닉네임, 취향 태그, 수록곡/가수 통합 검색 | X |
 | **실시간/채팅** | `GET` | `/api/rooms/<room>/events` | 라운지 실시간 SSE 이벤트 스트림 구독 | O |
 | **실시간/채팅** | `GET`, `POST` | `/api/rooms/<room>/messages` | 라운지 최근 채팅 100건 조회(`GET`) 및 메시지 전송(`POST`) | O |
@@ -388,46 +386,40 @@
 
 ---
 
-#### 4) 유튜브 연동 및 MP3 오디오 스트리밍 API (`ytdlp-server` 연동)
+#### 4) 유튜브 곡 정보 API (공식 oEmbed)
 
-##### ① 유튜브 영상/재생목록 메타데이터 가져오기 (`POST /api/import`)
-* **설명**: 유튜브 단일 영상 또는 공개 재생목록 URL을 받아 내부 `ytdlp-server`(`GET http://ytdlp-server:5001/api/extract`)를 통해 최대 100곡의 메타데이터를 추출합니다.
+> 저작권·YouTube 약관 준수를 위해 서버는 음원·영상을 내려받거나 저장·전송하지 않습니다. 재생은 브라우저의 YouTube IFrame Player API(`youtube-nocookie.com`)가 직접 담당하며, 이전의 MP3 변환 API(`/api/playlists/<id>/audio/...`)와 `ytdlp-server`는 제거되었습니다.
+
+##### ① 영상 곡 정보 가져오기 (`POST /api/import`)
+* **설명**: 영상 URL은 `https://www.youtube.com/oembed`로 제목·채널명을 조회합니다. oEmbed가 401/403/404를 돌려주는 영상(비공개·삭제·임베드 금지)은 `422`로 거절합니다. 재생목록 URL은 서버가 읽지 않고 `playlist_id`만 돌려주며, 브라우저가 IFrame API의 `getPlaylist()`로 영상 ID를 읽어 ②를 호출합니다.
 * **Request Body**
   ```json
-  {
-    "url": "https://www.youtube.com/playlist?list=PLxxxxxx"
-  }
+  { "url": "https://youtu.be/ba7mB8oueCY" }
   ```
 * **Response (`200 OK`)**
   ```json
   {
-    "title": "재생목록 제목",
-    "source_url": "https://www.youtube.com/playlist?list=PLxxxxxx",
+    "title": "Khalid - SUN GOES DOWN",
+    "source_url": "https://www.youtube.com/watch?v=ba7mB8oueCY",
     "skipped": 0,
     "limit_reached": false,
     "tracks": [
       {
         "video_id": "ba7mB8oueCY",
         "url": "https://www.youtube.com/watch?v=ba7mB8oueCY",
-        "title": "SUN GOES DOWN",
+        "title": "Khalid - SUN GOES DOWN",
         "artist": "Khalid",
-        "duration": 185
+        "duration": 0
       }
     ]
   }
   ```
+* 재생목록 URL의 응답: `{"playlist_id": "PLxxxxxx", "tracks": [], ...}`
 
-##### ② 유튜브 키워드 곡 검색 (`GET /api/youtube/search?q=<검색어>`)
-* **설명**: 유튜브 URL 없이 가수명·곡명으로 검색하여 바로 플레이리스트에 담을 수 있도록 검색 결과 트랙 배열을 반환합니다.
-
-##### ③ MP3 준비 요청 및 상태 조회 (`POST`, `GET /api/playlists/<int:playlist_id>/audio/<video_id>`)
-* **Response (`202 Accepted` - 변환 중 / `200 OK` - 변환 완료)**
-  ```json
-  {
-    "state": "ready",
-    "url": "/api/playlists/9/audio/ba7mB8oueCY/file"
-  }
-  ```
+##### ② 재생목록 영상들의 곡 정보 (`POST /api/import/videos`)
+* **Request Body**: `{"video_ids": ["ba7mB8oueCY", "..."], "playlist_id": "PLxxxxxx"}` (`playlist_id`는 선택, 재생목록 제목 조회용)
+* **동작**: 형식이 틀리거나 중복된 ID, 가져올 수 없는 영상은 `skipped`로 셉니다. 최대 100곡, oEmbed 동시 호출 4건, 결과 6시간 캐시.
+* **Response (`200 OK`)**: ①과 같은 형식(`title`은 재생목록 제목)
 
 ---
 

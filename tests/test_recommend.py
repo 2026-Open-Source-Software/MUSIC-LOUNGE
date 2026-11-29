@@ -43,10 +43,6 @@ def video(n, title, channel='채널'):
     return {'video_id': vid(n), 'url': '', 'title': title, 'artist': channel, 'duration': 200}
 
 
-def yt_item(n, title, uploader='채널'):
-    return {'id': vid(n), 'title': title, 'uploader': uploader, 'duration': 200}
-
-
 def itunes(*tracks, status=200):
     response = mock.Mock(status_code=status)
     response.json.return_value = {'results': [{'kind': 'song', 'trackName': t, 'artistName': a} for t, a in tracks]}
@@ -195,42 +191,65 @@ CATALOG = {
 }
 
 
+def together(*videos, points=1):
+    """One playlist holding these videos, in the shape load_library returns."""
+    tracks = {v['video_id']: v for v in videos}
+    return {'videos': list(tracks), 'tracks': tracks, 'points': points}
+
+
 class RelatedTests(Base):
     seeds = [{'video_id': vid(1), 'track': {'title': '밤편지'}, 'weight': 1, 'why': 'x'}]
+    seed_video = video(1, '밤편지')
 
     def test_only_confirmed_songs_with_catalog_names(self):
-        mix = [video(10, '[MV] IU(아이유) _ Ending Scene(이런 엔딩)'), video(11, "AKMU - '한숨' M/V"),
-               video(12, 'IU Ending Scene cover'), video(13, '[MV] IU _ Lilac', '이지금 [IU Official]')]
-        with mock.patch.object(rec, 'fetch_related', return_value=mix), \
-             mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])):
-            songs, stats = rec.recommend_related(self.seeds, [])
+        playlists = [together(self.seed_video, video(10, '[MV] IU(아이유) _ Ending Scene(이런 엔딩)'), video(11, "AKMU - '한숨' M/V"),
+                              video(12, 'IU Ending Scene cover'), video(13, '[MV] IU _ Lilac', '이지금 [IU Official]'))]
+        with mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])):
+            songs, stats = rec.recommend_related(self.seeds, playlists)
         self.assertEqual([(s['video_id'], s['title'], s['artist']) for s in songs],
                          [(vid(10), 'Ending Scene', 'IU'), (vid(13), 'LILAC', 'IU')])
-        self.assertTrue(all(s['verified'] for s in songs))
+        self.assertTrue(all(s['verified'] and s['playable'] for s in songs))
         self.assertEqual(stats['dropped'], 2)
 
     def test_stops_checking_once_enough(self):
-        mix = [video(10 + i, f'[MV] IU _ Ending Scene {i}') for i in range(12)]
-        with mock.patch.object(rec, 'fetch_related', return_value=mix), \
-             mock.patch.object(rec.catalog, 'search', side_effect=lambda term: [{'title': term.split(' ', 1)[1], 'artist': 'IU'}]) as search:
-            songs, _ = rec.recommend_related(self.seeds, [], count=2)
+        playlists = [together(self.seed_video, *[video(10 + i, f'[MV] IU _ Ending Scene {i}') for i in range(12)])]
+        with mock.patch.object(rec.catalog, 'search', side_effect=lambda term: [{'title': term.split(' ', 1)[1], 'artist': 'IU'}]) as search:
+            songs, _ = rec.recommend_related(self.seeds, playlists, count=2)
         self.assertEqual(len(songs), 2)
         self.assertLessEqual(search.call_count, 3)
 
     def test_catalog_down_returns_nothing_unconfirmed(self):
-        with mock.patch.object(rec, 'fetch_related', return_value=[video(10, '[MV] IU _ Ending Scene')]), \
-             mock.patch.object(rec.catalog, 'search', side_effect=rec.CatalogUnavailable('x')):
-            songs, stats = rec.recommend_related(self.seeds, [])
+        playlists = [together(self.seed_video, video(10, '[MV] IU _ Ending Scene'))]
+        with mock.patch.object(rec.catalog, 'search', side_effect=rec.CatalogUnavailable('x')):
+            songs, stats = rec.recommend_related(self.seeds, playlists)
         self.assertEqual(songs, [])
         self.assertTrue(stats['unavailable'])
 
-    def test_db_co_occurrence_is_confirmed_too(self):
-        playlists = [{'videos': [vid(1), vid(5)], 'points': 1,
-                      'tracks': {vid(1): {'video_id': vid(1), 'title': '밤편지'}, vid(5): {'video_id': vid(5), 'title': 'IU - Lilac'}}}]
-        with mock.patch.object(rec, 'fetch_related', return_value=[]), \
-             mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])):
+    def test_seed_itself_and_unrelated_playlists_are_not_candidates(self):
+        playlists = [together(self.seed_video), together(video(20, '[MV] IU _ Lilac'))]
+        self.assertEqual(rec.rank_related(self.seeds, playlists), [])
+
+    def test_never_calls_youtube(self):
+        """No scraping or YouTube search: the only outside call is the iTunes catalog."""
+        playlists = [together(self.seed_video, video(10, '[MV] IU _ Ending Scene'))]
+        with mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])), \
+             mock.patch.object(rec.requests, 'get', side_effect=AssertionError('no HTTP expected')):
             songs, _ = rec.recommend_related(self.seeds, playlists)
-        self.assertEqual([(s['video_id'], s['title']) for s in songs], [(vid(5), 'LILAC')])
+        self.assertEqual(len(songs), 1)
+
+
+class LibraryMatchTests(unittest.TestCase):
+    def test_find_in_library_uses_registered_videos(self):
+        playlists = [together(video(5, 'IU - Lilac (Live)', 'x'), video(6, '[MV] IU(아이유) _ Ending Scene(이런 엔딩)', '1theK'))]
+        found = rec.find_in_library({'title': 'Ending Scene', 'artist': 'IU'}, playlists)
+        self.assertEqual(found['video_id'], vid(6))
+        self.assertIsNone(rec.find_in_library({'title': 'BREATHE', 'artist': 'LEE HI'}, playlists))
+
+    def test_unplayable_track_links_to_youtube_search(self):
+        track = rec._public_track(None, {'title': '한숨', 'artist': '이하이'}, ['AI 추천'])
+        self.assertFalse(track['playable'])
+        self.assertIsNone(track['video_id'])
+        self.assertTrue(track['search_url'].startswith('https://www.youtube.com/results?search_query='))
 
 
 class RouteTests(Base):
@@ -254,8 +273,8 @@ class RouteTests(Base):
 
     def test_related_mode(self):
         library.create_playlist(self.me, 'me', {'title': '내 것', 'songs': [song(1)], 'room': 'ballad'})
-        with mock.patch.object(rec, 'fetch_related', return_value=[video(7, '[MV] IU _ Ending Scene')]), \
-             mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])):
+        library.create_playlist(self.other, 'o', {'title': '함께', 'songs': [song(1), song(7, '[MV] IU _ Ending Scene')], 'room': 'ballad'})
+        with mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])):
             response = self.post({})
         data = response.get_json()
         self.assertEqual(response.status_code, 200, data)
@@ -264,31 +283,38 @@ class RouteTests(Base):
 
     def test_related_mode_catalog_down(self):
         library.create_playlist(self.me, 'me', {'title': '내 것', 'songs': [song(1)], 'room': 'ballad'})
-        with mock.patch.object(rec, 'fetch_related', return_value=[video(7, '[MV] IU _ Ending Scene')]), \
-             mock.patch.object(rec.catalog, 'search', side_effect=rec.CatalogUnavailable('x')):
+        library.create_playlist(self.other, 'o', {'title': '함께', 'songs': [song(1), song(7, '[MV] IU _ Ending Scene')], 'room': 'ballad'})
+        with mock.patch.object(rec.catalog, 'search', side_effect=rec.CatalogUnavailable('x')):
             response = self.post({})
         self.assertEqual(response.status_code, 503)
         self.assertIn('iTunes', response.get_json()['error'])
 
-    def test_request_mode_replaces_invented_songs_and_drops_unplayable(self):
-        proposals = [{'title': '없는노래', 'artist': '아이유'}, {'title': '진짜없음', 'artist': '가짜가수'}, {'title': 'Lilac', 'artist': 'IU'}]
+    def test_related_mode_falls_back_to_ai_when_nothing_saved_together(self):
+        library.create_playlist(self.me, 'me', {'title': '내 것', 'songs': [song(1, '밤편지')], 'room': 'ballad'})
+        with mock.patch.object(rec, '_chat_request', return_value=self.ollama([{'title': 'Lilac', 'artist': 'IU'}])) as chat, \
+             mock.patch.object(rec.catalog, 'search', return_value=[{'title': 'LILAC', 'artist': 'IU'}]):
+            data = self.post({}).get_json()
+        self.assertEqual(data['mode'], 'request')
+        self.assertIn('밤편지', chat.call_args[0][1]['messages'][1]['content'])
+
+    def test_request_mode_replaces_invented_songs_and_links_unregistered(self):
+        library.create_playlist(self.other, 'o', {'title': '등록', 'songs': [song(1, '[MV] IU(아이유) _ Ending Scene(이런 엔딩)')], 'room': 'ballad'})
+        proposals = [{'title': 'Lilac', 'artist': 'IU'}, {'title': '없는노래', 'artist': '아이유'}, {'title': '진짜없음', 'artist': '가짜가수'}]
         catalog = {'없는노래 아이유': [{'title': 'Ending Scene', 'artist': 'IU'}], '진짜없음 가짜가수': [], 'Lilac IU': [{'title': 'LILAC', 'artist': 'IU'}]}
-
-        def youtube(url, params, timeout):
-            hits = {'IU Ending Scene': [yt_item(1, '[MV] IU(아이유) _ Ending Scene(이런 엔딩)')], 'IU LILAC': [yt_item(2, 'LILAC 커버', '누구')]}
-            response = mock.Mock(status_code=200)
-            response.json.return_value = hits.get(params['q'], [])
-            return response
-
         with mock.patch.object(rec, '_chat_request', return_value=self.ollama(proposals)) as chat, \
              mock.patch.object(rec.catalog, 'search', side_effect=lambda term: catalog[term]), \
-             mock.patch.object(rec.requests, 'get', side_effect=youtube):
+             mock.patch.object(rec.requests, 'get', side_effect=AssertionError('YouTube must not be searched')):
             response = self.post({'request': '비 오는 날'})
         data = response.get_json()
         self.assertEqual(response.status_code, 200, data)
-        self.assertEqual([(s['video_id'], s['title'], s['artist']) for s in data['recommendations']], [(vid(1), 'Ending Scene', 'IU')])
-        self.assertEqual(data['stats']['dropped'], 2)  # no catalog song; only a cover video
+        songs = data['recommendations']
+        # playable (already registered) first, then the one that only links to YouTube search
+        self.assertEqual([(s['video_id'], s['title'], s['playable']) for s in songs],
+                         [(vid(1), 'Ending Scene', True), (None, 'LILAC', False)])
+        self.assertIn('search_query=', songs[1]['search_url'])
+        self.assertEqual(data['stats']['dropped'], 1)
         self.assertEqual(data['stats']['replaced'], 1)
+        self.assertEqual(data['stats']['unplayable'], 1)
         self.assertIn('<request>비 오는 날</request>', chat.call_args[0][1]['messages'][1]['content'])
 
     def test_lounge_is_not_given_to_the_ai(self):
