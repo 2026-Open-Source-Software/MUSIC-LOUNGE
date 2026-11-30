@@ -9,13 +9,11 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace.css') }}">
     <script type="module" src="{{ url_for('static', filename='app.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/recommendations.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
     <script type="module" src="{{ url_for('static', filename='js/recommendations.js') }}"></script>
 </head>
 <body class="lounge-home" data-authenticated="{{ 'true' if session.get('user_id') else 'false' }}">
-<header class="topbar">
-    <a class="logo" href="{{ url_for('index') }}">♫ MUSIC <span>LOUNGE</span></a>
-    <a class="secondary" href="{{ url_for('mypage') if session.get('user_id') else url_for('login') }}">{% if session.get('user_id') %}마이페이지 · {{ session['nickname'] }}{% else %}로그인{% endif %}</a>
-</header>
+{% with active = 'home' %}{% include '_sidebar.html' %}{% endwith %}
 <main class="container">
     <section class="hero">
         <div class="hero-copy">

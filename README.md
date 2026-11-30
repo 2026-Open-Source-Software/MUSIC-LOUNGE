@@ -242,6 +242,7 @@ MUSIC-LOUNGE/
 │   └── test_discovery.py        # 플레이리스트 찾기·수집 자동화 테스트
 ├── templates/
 │   ├── index.HTML               # 메인·라운지 화면 (확장자 대문자)
+│   ├── _sidebar.html            # 모든 페이지 공통 왼쪽 사이드바
 │   ├── login.html
 │   └── mypage.html
 ├── static/
