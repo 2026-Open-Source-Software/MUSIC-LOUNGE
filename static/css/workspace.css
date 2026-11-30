@@ -18,8 +18,18 @@
 .listening-audience-heading > span { color: #a4ada0; font-size: 10px; font-weight: 400; }
 .listening-audience-menu ul { display: grid; gap: 12px; max-height: 180px; overflow-y: auto; list-style: none; padding: 0; margin: 14px 0 0; }
 .listening-audience-menu li { display: flex; align-items: center; gap: 9px; min-width: 0; color: #eef1e9; font-size: 12px; }
-.listening-audience-menu li > span:last-child { overflow-wrap: anywhere; }
+.listening-audience-menu .listener-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.listener-me { flex-shrink: 0; padding: 2px 7px; border-radius: 999px; background: #c3d9af26; color: #c3d9af; font-size: 10px; }
+.listening-audience-menu .listener-empty { color: #a4ada0; font-size: 11px; line-height: 1.6; }
 .listener-avatar { display: grid; place-items: center; flex: 0 0 26px; height: 26px; border-radius: 50%; background: #c3d9af1a; color: #c3d9af; font-size: 11px; }
+.listening-together { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #ffffff0e; }
+.listening-together[hidden] { display: none; }
+.together-stack { display: flex; flex-shrink: 0; }
+.together-stack:empty { display: none; }
+.together-avatar { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #1b201b; background: #2c3529; color: #c3d9af; font-size: 11px; }
+.together-avatar + .together-avatar { margin-left: -8px; }
+.listening-together p { min-width: 0; margin: 0; color: #a4ada0; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.listening-together p strong { color: #eef1e9; font-weight: 600; }
 .listening-player { display: flex; align-items: center; gap: 8px; padding: 8px 0; margin-top: 16px; color: #eef1e9; font-size: 11px; font-variant-numeric: tabular-nums; }
 .listening-player > button { padding: 0; border: 0; background: transparent; color: inherit; min-width: 20px; cursor: pointer; }
 .listening-player input[type="range"] { padding: 0; margin: 0; accent-color: #91b8dc; height: 16px; cursor: pointer; }

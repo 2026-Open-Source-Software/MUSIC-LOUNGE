@@ -181,7 +181,7 @@ https://www.youtube.com/watch?v=M7lc1UVf-VE
 
 브라우저의 `EventSource`가 참여자·메시지·공유 변경을 SSE로 받습니다. 메시지 작성과 청취 상태 변경은 인증된 HTTP POST를 사용합니다. 같은 계정의 여러 탭은 라운지별 한 명으로 집계하며, 재연결 시 스냅샷을 받습니다. 네트워크 단절 감지에는 heartbeat 전송까지 시간이 걸릴 수 있습니다.
 
-라운지 SSE 이벤트는 `snapshot`, `presence`, `message`, `playlists_changed`, `playlist_rooms_changed`(방 개설·종료), `closed`입니다. 함께 듣기 방 SSE 이벤트는 `room_snapshot`, `room_sync`, `room_presence`, `room_message`, `room_closed`입니다. 연결 상태는 프로세스 메모리에 있으므로 **단일 웹 프로세스**를 전제로 합니다. 다중 worker·서버에는 Redis 같은 공통 상태·pub/sub 계층이 필요합니다. 프록시를 추가하면 SSE 버퍼링을 끄고 장기 연결을 허용해야 합니다. 청취 상태 보고는 유지되지만 현재 청취자 목록 UI에는 연결하지 않았습니다.
+라운지 SSE 이벤트는 `snapshot`, `presence`, `message`, `playlists_changed`, `playlist_rooms_changed`(방 개설·종료), `closed`입니다. 함께 듣기 방 SSE 이벤트는 `room_snapshot`, `room_sync`, `room_presence`, `room_message`, `room_closed`입니다. 연결 상태는 프로세스 메모리에 있으므로 **단일 웹 프로세스**를 전제로 합니다. 다중 worker·서버에는 Redis 같은 공통 상태·pub/sub 계층이 필요합니다. 프록시를 추가하면 SSE 버퍼링을 끄고 장기 연결을 허용해야 합니다. `presence`의 참여자별 `listening` 값으로, 지금 연 플레이리스트를 재생 중인 청취자를 "NOW LISTENING" 패널(오른쪽 위 목록과 재생바 아래 줄)에 보여줍니다.
 
 ### 곡 정보와 재생
 

@@ -44,8 +44,37 @@ function updateListeningPanel() {
     $("listening-state").textContent = !listeningPlaylist ? "플레이리스트를 선택하면 여기에 표시됩니다." : playbackActive ? "지금 재생 중 · " + listeningPlaylist.user : "재생 대기 · 곡을 선택해 재생하세요.";
     document.querySelector(".mini-record").classList.toggle("is-playing", playbackActive);
     updateListeningControls();
+    renderAudience();
     $("playlist-chat-title").textContent = listeningPlaylist?.title || "플레이리스트를 선택해주세요";
     $("playlist-chat-description").textContent = listeningPlaylist ? "같은 음악을 듣는 사람들을 위한 채팅 공간입니다." : "플레이리스트를 선택하면 개별 라운지를 확인할 수 있어요.";
+}
+// Server presence gives each participant's playing playlist ids; show who plays the one open here.
+function renderAudience() {
+    const id = listeningPlaylist?.id;
+    const people = id == null ? [] : listeningParticipants.filter((person) => person.listening?.includes(id));
+    // Top-right button + dropdown
+    const box = document.querySelector(".listening-audience");
+    const summary = box.querySelector("summary");
+    summary.querySelector("span").textContent = id == null ? "—" : people.length;
+    summary.setAttribute("aria-label", id == null ? "청취자 목록 보기" : `청취자 ${people.length}명 목록 보기`);
+    box.querySelector(".listening-audience-heading").replaceChildren(el("strong", "", "함께 듣는 사람"), el("span", "", id == null ? "" : `${people.length}명 재생 중`));
+    box.querySelector("ul").replaceChildren(...(people.length ? people.map((person) => {
+        const item = el("li");
+        item.append(el("span", "listener-avatar", person.nickname.slice(0, 1)), el("span", "listener-name", person.nickname));
+        if (person.member_id === self) item.append(el("small", "listener-me", "나"));
+        return item;
+    }) : [el("li", "listener-empty", id == null ? "플레이리스트를 고르면 함께 듣는 사람이 보여요." : "아직 이 플레이리스트를 재생 중인 사람이 없어요.")]));
+    // Line under the player bar
+    const row = $("listening-together");
+    row.hidden = id == null;
+    if (row.hidden) return;
+    const others = people.filter((person) => person.member_id !== self);
+    row.title = people.map((person) => person.nickname).join(", ");
+    row.querySelector(".together-stack").replaceChildren(...people.slice(0, 3).map((person) => el("span", "together-avatar", person.nickname.slice(0, 1))));
+    const text = row.querySelector("p");
+    if (!others.length) { text.textContent = people.length ? "지금은 혼자 듣고 있어요" : "아직 함께 듣는 사람이 없어요"; return; }
+    const rest = people.length - 1;
+    text.replaceChildren(el("strong", "", others[0].nickname), rest ? `님 외 ${rest}명이 함께 듣는 중` : "님이 듣는 중");
 }
 function resetListening() {
     selectChatTab("main-chat-tab");
