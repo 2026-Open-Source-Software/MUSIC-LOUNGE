@@ -7,14 +7,11 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mypage.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
     <script type="module" src="{{ url_for('static', filename='js/mypage.js') }}" defer></script>
 </head>
 <body class="workspace-theme mypage-theme">
-<header class="topbar">
-    <a class="logo" href="{{ url_for('index') }}">♫ MUSIC <span>LOUNGE</span></a>
-    <a class="secondary" href="{{ url_for('index') }}">라운지 둘러보기</a>
-    <form method="post" action="{{ url_for('logout') }}"><button class="secondary" type="submit">로그아웃</button></form>
-</header>
+{% with active = 'mypage' %}{% include '_sidebar.html' %}{% endwith %}
 <main class="container mypage">
     <div class="page-heading"><div class="eyebrow">YOUR PERSONAL SPACE</div><h1>나의 음악 라운지</h1><p class="muted">내 취향과 플레이리스트를 한곳에서 관리하세요.</p></div>
     <div class="account-grid">

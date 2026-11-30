@@ -8,13 +8,11 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/lounge-home.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
     <script src="{{ url_for('static', filename='js/login.js') }}" defer></script>
 </head>
 <body class="workspace-theme">
-    <header class="topbar">
-        <a class="logo" href="{{ url_for('index') }}">♫ MUSIC <span>LOUNGE</span></a>
-        <span class="status">YOUR MUSIC. YOUR PEOPLE.</span>
-    </header>
+{% with active = 'login' %}{% include '_sidebar.html' %}{% endwith %}
     <main class="login-container">
         <aside class="hero-art login-record-art" aria-hidden="true">
             <div class="art-orbit"></div><div class="art-glow"></div>

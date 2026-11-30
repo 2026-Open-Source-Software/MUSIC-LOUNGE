@@ -1,0 +1,50 @@
+/* Left sidebar navigation + flat (gradient-free) surfaces, in the existing dark green palette.
+   Loaded last on every page; `body:not(#_)` lifts specificity above the older scoped rules without !important. */
+body:not(#_) { padding-left: 240px; }
+
+/* Sidebar */
+body:not(#_) .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 20; width: 240px; display: flex; flex-direction: column; gap: 8px; padding: 26px 16px 18px; background: #161916; border-right: 1px solid #ffffff12; overflow-y: auto; }
+body:not(#_) .sidebar .logo { display: block; padding: 0 10px 14px; color: #f1f4ec; font-size: 17px; font-weight: 750; letter-spacing: -.6px; text-decoration: none; }
+body:not(#_) .sidebar .logo span { color: #a8b99f; font-weight: 450; }
+body:not(#_) .side-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+body:not(#_) .side-rooms { display: flex; flex-direction: column; gap: 2px; }
+body:not(#_) .side-label { margin: 18px 10px 6px; color: #97a58f; font-size: 10px; font-weight: 700; letter-spacing: 1.8px; }
+body:not(#_) :is(.side-nav a, .side-room) { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; color: #d4decc; font-size: 14px; font-weight: 500; line-height: 1.3; text-align: left; text-decoration: none; cursor: pointer; }
+body:not(#_) .side-nav svg { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; color: #a4ada0; }
+body:not(#_) .side-room::before { content: ""; flex-shrink: 0; width: 8px; height: 8px; margin: 0 5px; border: 1.5px solid #a4ada0; border-radius: 50%; }
+body:not(#_) :is(.side-nav a, .side-room):hover { background: #ffffff0a; color: #eef1e9; }
+body:not(#_) :is(.side-nav a, .side-room)[aria-current] { background: #c3d9af14; color: #c3d9af; }
+body:not(#_) .side-nav a[aria-current] svg { color: #c3d9af; }
+body:not(#_) .side-room[aria-current]::before { border-color: #c3d9af; background: #c3d9af; }
+body:not(#_) :is(.side-nav a, .side-room)[aria-current]::after { content: ""; position: absolute; top: 8px; bottom: 8px; right: -16px; width: 3px; border-radius: 3px 0 0 3px; background: #c3d9af; }
+body:not(#_) .side-user { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: #1b201b; border: 1px solid #ffffff0e; }
+body:not(#_) .side-avatar { display: grid; place-items: center; flex-shrink: 0; width: 30px; height: 30px; border-radius: 50%; background: #c3d9af18; color: #c3d9af; font-size: 13px; font-weight: 600; }
+body:not(#_) .side-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #eef1e9; font-size: 13px; font-weight: 600; }
+body:not(#_) .side-user form { margin: 0; }
+body:not(#_) .side-logout { padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: #a4ada0; font-size: 12px; }
+body:not(#_) .side-logout:hover { background: #ffffff0f; color: #eef1e9; }
+:focus-visible:is(.side-room, .side-logout) { outline: 2px solid #c3d9af; outline-offset: 2px; }
+
+/* Flat surfaces: same colors as before, without gradients, glows or photo washes. */
+body:not(#_)::before, body:not(#_) .art-glow, body:not(#_) .page-heading::before { display: none; }
+body:not(#_) .room-card { background-image: var(--room-background); box-shadow: inset 0 0 0 999px #101b1699, 0 8px 24px #0005; }
+body:not(#_) .room-card:hover { box-shadow: inset 0 0 0 999px #101b1680, 0 16px 35px #0008, 0 0 0 1px #c3d9af66; }
+body:not(#_) .library-cover { background-image: var(--room-background); box-shadow: inset 0 0 0 999px #12141366; }
+body:not(#_) :is(.vinyl, .mini-record, .story-record) { background: #131713; }
+body:not(#_) .listening-panel { background: #1b201bea; }
+body:not(#_) .song-finder { background: #232a21f5; }
+body:not(#_) .sound-capsule { background: #b6c7a51a; }
+body:not(#_) :is(.login-card, .account-panel, .empty-library) { background: #1b201bf5; }
+body:not(#_) .login-tonearm path[stroke^="url"] { stroke: #c9cfc2; }
+
+/* Narrow screens: the sidebar folds into a scrollable top bar. */
+@media (max-width: 900px) {
+    body:not(#_) { padding-left: 0; }
+    body:not(#_) .sidebar { position: sticky; top: 0; inset: auto; width: auto; flex-direction: row; align-items: center; gap: 12px; padding: 10px 16px; border-right: 0; border-bottom: 1px solid #ffffff12; overflow-x: auto; overflow-y: hidden; }
+    body:not(#_) .sidebar .logo { padding: 0; white-space: nowrap; }
+    body:not(#_) :is(.side-nav, .side-rooms) { flex-direction: row; align-items: center; }
+    body:not(#_) .side-label, body:not(#_) .side-name { display: none; }
+    body:not(#_) :is(.side-nav a, .side-room) { width: auto; padding: 7px 10px; white-space: nowrap; }
+    body:not(#_) :is(.side-nav a, .side-room)[aria-current]::after { display: none; }
+    body:not(#_) .side-user { padding: 4px; background: transparent; border: 0; }
+}

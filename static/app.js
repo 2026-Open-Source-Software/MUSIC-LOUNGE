@@ -151,6 +151,7 @@ async function loadRooms() {
     try {
         const rooms = await api("/api/rooms");
         $("room-cards").replaceChildren();
+        $("side-rooms").replaceChildren();
         Object.entries(rooms).forEach(([id, room]) => {
             const card = el("button", "room-card");
             card.type = "button";
@@ -158,6 +159,11 @@ async function loadRooms() {
             card.append( el("h3", "", room.name), el("p", "", "함께 듣는 공간으로 →"));
             card.addEventListener("click", () => enterRoom(id, room.name));
             $("room-cards").append(card);
+            const side = el("button", "side-room", room.name);
+            side.type = "button";
+            side.dataset.sideRoom = id;
+            side.addEventListener("click", () => { if (currentRoom === id) return; if (currentRoom) leaveRoom(); enterRoom(id, room.name); });
+            $("side-rooms").append(side);
         });
     } catch (error) { feedback(error); }
 }
@@ -183,6 +189,7 @@ function enterRoom(room, name) {
     renderPlaylists();
     connection.join(room);
     listenRooms.setLounge(room);
+    markSideNav(room);
 }
 function leaveRoom() {
     closeAiResult();
@@ -200,6 +207,7 @@ function leaveRoom() {
     $("selection").classList.remove("hidden");
     $("player").replaceChildren();
     updateStatus("offline");
+    markSideNav("");
 }
 function renderParticipants(participants) {
     listeningParticipants = participants;
@@ -482,6 +490,13 @@ $("ai-save-btn").addEventListener("click", async () => {
     }
 });
 $("back-btn").addEventListener("click", leaveRoom);
+// Sidebar: highlight the open lounge ("" = home), and let in-page menu links leave a room first.
+function markSideNav(room) {
+    document.querySelectorAll("[data-side-room]").forEach((node) => {
+        if (node.dataset.sideRoom === room) node.setAttribute("aria-current", "page"); else node.removeAttribute("aria-current");
+    });
+}
+document.querySelectorAll('.side-nav a[href*="#"]').forEach((link) => link.addEventListener("click", () => { if (currentRoom) leaveRoom(); }));
 $("show-all").addEventListener("click", () => { selectedMember = null; $("playlist-heading").textContent = "라운지의 음악"; clearPlayer(); renderPlaylists(); highlightMember(); });
 $("create-btn").addEventListener("click", () => { $("create-form").reset(); importer.reset(); $("create-feedback").textContent = ""; $("create-dialog").showModal(); });
 $("cancel-btn").addEventListener("click", () => $("create-dialog").close());
