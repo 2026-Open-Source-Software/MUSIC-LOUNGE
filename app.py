@@ -148,12 +148,28 @@ def index():
 
 @app.get('/login')
 def login():
+    # 이미 로그인했으면 로그인 화면 대신 가려던 곳(없으면 마이페이지)으로 보냅니다
+    if session.get('user_pk'):
+        return redirect(safe_next(request.args.get('next')))
     return render_template('login.html', mode='login')
 
 
 @app.get('/signup')
 def signup():
+    if session.get('user_pk'):
+        return redirect(safe_next(request.args.get('next')))
     return render_template('login.html', mode='signup')
+
+
+@app.get('/api/users/check-id')
+def check_user_id():
+    """회원가입 화면에서 아이디를 입력하는 동안 쓸 수 있는지 미리 알려줍니다."""
+    user_id = request.args.get('user_id', '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_]{4,20}', user_id):
+        return jsonify({'user_id': user_id, 'available': False, 'error': '아이디는 영문, 숫자, 밑줄(_) 4~20자로 입력해주세요.'}), 400
+    with connect_db() as db:
+        taken = db.execute('SELECT 1 FROM users WHERE user_id = ?', (user_id,)).fetchone() is not None
+    return jsonify({'user_id': user_id, 'available': not taken})
 
 
 def safe_next(value):
@@ -212,6 +228,8 @@ def signup_submit():
     user_id, password, error = _credentials()
     if error:
         return error
+    if request.form.get('password_confirm', '') != password:
+        return jsonify({'error': '비밀번호와 비밀번호 확인이 서로 달라요.'}), 400
     nickname = request.form.get('nickname', '').strip()
     if not (2 <= len(nickname) <= 20):
         return jsonify({'error': '닉네임은 2~20자로 입력해주세요.'}), 400

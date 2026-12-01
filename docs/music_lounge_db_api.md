@@ -147,6 +147,7 @@
 | :--- | :---: | :--- | :--- | :---: |
 | **인증/계정** | `POST` | `/login` | 가입한 계정으로 로그인 | X |
 | **인증/계정** | `POST` | `/signup` | 회원가입 후 바로 로그인 | X |
+| **인증/계정** | `GET` | `/api/users/check-id` | 아이디 사용 가능 여부 확인 | X |
 | **인증/계정** | `POST` | `/logout` | 실시간 라운지 연결 종료 및 로그아웃 | O |
 | **회원/프로필** | `GET` | `/api/me` | 내 프로필 정보(아이디, 닉네임, 태그, 권한 등) 조회 | O |
 | **회원/프로필** | `PATCH` | `/api/me` | 내 닉네임, 취향 태그, 프로필 이미지, 비밀번호 수정 | O |
@@ -190,10 +191,16 @@
 * **Request (`FormData` / `application/x-www-form-urlencoded`)**
   * `user_id` (필수): 영문, 숫자, 밑줄(`_`) 조합 4~20자
   * `password` (필수): 1~128자
+  * `password_confirm` (필수): `password`와 같아야 함 (다르면 `400`)
   * `nickname` (필수): 2~20자
   * `tag` (선택): 대표 취향 태그 (예: `#힙합`)
   * `profile_image` (선택): 프로필 이미지 URL
   * `next` (선택): 가입 후 돌아갈 이 사이트 안의 경로
+* 이미 로그인한 상태로 `GET /login`, `GET /signup`에 들어오면 화면 대신 `next`(없으면 `/mypage`)로 이동합니다.
+
+##### ①-3 아이디 사용 가능 여부 (`GET /api/users/check-id?user_id=...`)
+* **설명**: 회원가입 화면에서 아이디를 입력하는 동안 이미 가입된 아이디인지 확인합니다. 형식이 틀리면 `400`.
+* **Response (`200 OK`)**: `{"user_id": "jimin123", "available": true}`
 * **Response (`200 OK` - `Accept: application/json` 요청 시)**
   ```json
   {

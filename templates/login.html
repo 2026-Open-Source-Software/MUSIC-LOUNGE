@@ -59,7 +59,7 @@
                        minlength="4" maxlength="20" pattern="[A-Za-z0-9_]{4,20}"
                        title="영문, 숫자, 밑줄(_)을 사용해 4~20자로 입력해주세요."
                        autocomplete="username" autocapitalize="none" spellcheck="false" required>
-                {% if signing_up %}<p class="field-help">영문, 숫자, 밑줄(_) 4~20자</p>{% endif %}
+                {% if signing_up %}<p id="user-id-help" class="field-help" aria-live="polite">영문, 숫자, 밑줄(_) 4~20자</p>{% endif %}
 
                 <label for="password">비밀번호</label>
                 <div class="password-field">
@@ -67,6 +67,12 @@
                            maxlength="128" autocomplete="{{ 'new-password' if signing_up else 'current-password' }}" required>
                     <button id="toggle-password" type="button" aria-controls="password" aria-pressed="false">표시</button>
                 </div>
+                {% if signing_up %}
+                <label for="password-confirm">비밀번호 확인</label>
+                <input id="password-confirm" name="password_confirm" type="password" placeholder="비밀번호를 한 번 더 입력해주세요"
+                       maxlength="128" autocomplete="new-password" required>
+                <p id="password-confirm-help" class="field-help" aria-live="polite"></p>
+                {% endif %}
                 <p id="login-feedback" class="login-feedback" role="status" aria-live="polite"></p>
                 <button class="primary full" type="submit">{{ '가입하고 시작하기' if signing_up else '로그인' }}</button>
             </form>

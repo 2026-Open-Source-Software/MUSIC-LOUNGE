@@ -35,12 +35,14 @@ check "비로그인 내 정보 API 차단" 401 "$BASE_URL/api/me"
 check "비로그인 마이페이지 이동"  302 "$BASE_URL/mypage"
 check "잘못된 아이디 형식 거부"   400 -X POST -d "user_id=a!&password=x" "$BASE_URL/login"
 
+check "아이디 중복 확인 API"       200 "$BASE_URL/api/users/check-id?user_id=ci_smoke_user"
 check "가입 안 한 아이디 로그인 거부" 401 -X POST -d "user_id=ci_smoke_user&password=ci-password" "$BASE_URL/login"
 
 # 회원가입 후 (가입하면 바로 로그인됩니다)
 check "회원가입"                  302 -X POST \
-  -d "user_id=ci_smoke_user&password=ci-password&nickname=CI테스터" "$BASE_URL/signup"
+  -d "user_id=ci_smoke_user&password=ci-password&password_confirm=ci-password&nickname=CI테스터" "$BASE_URL/signup"
 check "로그인 후 내 정보 API"     200 "$BASE_URL/api/me"
+check "로그인 상태로 로그인 화면 이동" 302 "$BASE_URL/login"
 check "로그인 후 마이페이지"      200 "$BASE_URL/mypage"
 check "내 플레이리스트 목록 API"  200 "$BASE_URL/api/me/playlists"
 check "로그아웃"                  302 -X POST "$BASE_URL/logout"

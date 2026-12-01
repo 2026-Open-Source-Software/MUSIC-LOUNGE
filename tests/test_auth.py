@@ -33,7 +33,8 @@ class AuthTest(unittest.TestCase):
         self.client = lounge.app.test_client()
 
     def signup(self, user_id='new_user', password='pw-1234', nickname='새사용자', **extra):
-        return self.client.post('/signup', data={'user_id': user_id, 'password': password, 'nickname': nickname, **extra}, headers=JSON)
+        data = {'user_id': user_id, 'password': password, 'password_confirm': password, 'nickname': nickname, **extra}
+        return self.client.post('/signup', data=data, headers=JSON)
 
     def login(self, user_id='new_user', password='pw-1234', **extra):
         return self.client.post('/login', data={'user_id': user_id, 'password': password, **extra}, headers=JSON)
@@ -44,6 +45,8 @@ class AuthTest(unittest.TestCase):
         self.assertNotIn('name="nickname"', login_page)
         self.assertIn('name="nickname"', signup_page)
         self.assertIn('action="/signup"', signup_page)
+        self.assertNotIn('name="password_confirm"', login_page)
+        self.assertIn('name="password_confirm"', signup_page)
 
     def test_signup_creates_account_and_logs_in(self):
         response = self.signup()
@@ -53,6 +56,28 @@ class AuthTest(unittest.TestCase):
 
     def test_signup_needs_nickname(self):
         self.assertEqual(self.signup(nickname='').status_code, 400)
+
+    def test_signup_needs_matching_password_confirm(self):
+        self.assertEqual(self.signup(password_confirm='different').status_code, 400)
+        self.assertEqual(self.signup(password_confirm='').status_code, 400)
+        with connect_db() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM users').fetchone()[0], 0)
+
+    def test_check_id(self):
+        self.assertEqual(self.client.get('/api/users/check-id?user_id=new_user').get_json()['available'], True)
+        self.signup()
+        self.assertEqual(self.client.get('/api/users/check-id?user_id=new_user').get_json()['available'], False)
+        self.assertEqual(self.client.get('/api/users/check-id?user_id=a!').status_code, 400)
+
+    def test_logged_in_user_skips_login_pages(self):
+        self.signup()
+        for page in ('/login', '/signup'):
+            response = self.client.get(page)
+            self.assertEqual(response.status_code, 302)
+            self.assertTrue(response.headers['Location'].endswith('/mypage'))
+        response = self.client.get('/login?next=/%3Froom%3Dballad')
+        self.assertTrue(response.headers['Location'].endswith('/?room=ballad'))
+        self.assertTrue(self.client.get('/login?next=//evil.com').headers['Location'].endswith('/mypage'))
 
     def test_signup_rejects_taken_id(self):
         self.signup()
