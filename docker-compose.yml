@@ -24,7 +24,9 @@ services:
     restart: always
 
   db:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.db
     container_name: music-lounge-db
     command:
       - python
