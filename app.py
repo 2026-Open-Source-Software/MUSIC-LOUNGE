@@ -8,7 +8,6 @@ from flask import (
     url_for,
     Response,
     stream_with_context,
-    send_file,
 )
 import os
 import re
@@ -26,7 +25,6 @@ import playlist_service as library
 import discovery_service
 from realtime import RoomHub, encode_event
 import youtube_import
-import audio_service
 import recommend_service
 
 init_db()
@@ -316,42 +314,13 @@ def import_youtube():
     return jsonify(youtube_import.extract(body().get('url')))
 
 
-def accessible_track(playlist_id, video_id):
-    p = next((p for p in library.saved_playlists() if p['id'] == playlist_id), None)
-    if not p:
-        return False
-    is_owner = (
-        p.get('owner_pk') == session.get('user_pk')
-        or p.get('owner_id') == session.get('user_id')
-    )
-    if not is_owner and not p.get('shared_rooms'):
-        return False
-    return any(isinstance(song, dict) and song.get('video_id') == video_id for song in p['songs'])
-
-
-@app.route('/api/playlists/<int:playlist_id>/audio/<video_id>', methods=['GET', 'POST'])
-def track_audio(playlist_id, video_id):
+@app.post('/api/import/videos')
+def import_youtube_videos():
+    """브라우저가 공식 IFrame 플레이어로 읽은 재생목록 영상 ID들의 제목·채널명(oEmbed)."""
     if not session.get('user_pk'):
         return auth_error()
-    if not accessible_track(playlist_id, video_id):
-        return jsonify({'error': '재생할 곡을 찾을 수 없습니다.'}), 404
-    info = audio_service.prepare(video_id) if request.method == 'POST' else audio_service.status(video_id)
-    if info['state'] == 'ready':
-        info['url'] = url_for('audio_file', playlist_id=playlist_id, video_id=video_id)
-    return jsonify(info), 202 if info['state'] == 'preparing' else 200
-
-
-@app.get('/api/playlists/<int:playlist_id>/audio/<video_id>/file')
-def audio_file(playlist_id, video_id):
-    if not session.get('user_pk'):
-        return auth_error()
-    if not accessible_track(playlist_id, video_id):
-        return jsonify({'error': '재생할 곡을 찾을 수 없습니다.'}), 404
-    if audio_service.status(video_id)['state'] != 'ready':
-        return jsonify({'error': 'MP3가 아직 준비되지 않았습니다.'}), 409
-    response = send_file(audio_service.audio_path(video_id), mimetype='audio/mpeg', conditional=True)
-    response.headers['Cache-Control'] = 'private, no-store'
-    return response
+    data = body()
+    return jsonify(youtube_import.import_videos(data.get('video_ids'), data.get('playlist_id')))
 
 
 @app.get('/api/rooms')
@@ -668,6 +637,45 @@ def get_room_chat_history(db, room_id):
     ]
 
 
+ROOM_IDLE_SECONDS = 600
+VIDEO_ID_RE = re.compile(r'[A-Za-z0-9_-]{11}')
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def is_playable(track):
+    return isinstance(track, dict) and isinstance(track.get('video_id'), str) and bool(VIDEO_ID_RE.fullmatch(track['video_id']))
+
+
+def playable_index(songs, start, step):
+    """start부터 step 방향으로 재생 가능한(영상이 있는) 곡의 인덱스. 없으면 None."""
+    i = start
+    while 0 <= i < len(songs):
+        if is_playable(songs[i]):
+            return i
+        i += step
+    return None
+
+
+def upcoming(songs, index):
+    return [s for s in songs[index + 1:] if is_playable(s)]
+
+
+def can_use_playlist(row, lounge_room):
+    """내 플레이리스트이거나 이 라운지에 공유된 플레이리스트만 함께 듣기 방에 쓸 수 있습니다."""
+    playlist = library._row_to_playlist(row)
+    return playlist['owner_pk'] == session.get('user_pk') or lounge_room in playlist['shared_rooms']
+
+
+def seconds_since(iso_text):
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(iso_text)).total_seconds()
+    except (TypeError, ValueError):
+        return 0
+
+
 # 라운지 내 방 목록 조회 및 새 방 개설
 
 @app.get('/api/rooms/<room>/playlist-rooms')
@@ -687,12 +695,16 @@ def list_playlist_rooms(room):
             ORDER BY pr.id DESC
         """, (room,)).fetchall()
 
-    room_list = []
+    room_list, idle = [], []
     for r in rows:
         songs = unpack_songs(r['songs'])
         cur_idx = r['current_track_index']
         cur_track = songs[cur_idx] if 0 <= cur_idx < len(songs) else None
         participants = hub.playlist_room_participants(r['id'])
+        # 아무도 없는 채로 오래 방치된 방은 정리합니다.
+        if not participants and seconds_since(r['synced_at']) > ROOM_IDLE_SECONDS:
+            idle.append(r['id'])
+            continue
 
         room_list.append({
             'room_id': r['id'],
@@ -713,7 +725,10 @@ def list_playlist_rooms(room):
             'created_at': r['created_at'],
         })
 
-    return jsonify({'success': True, 'data': room_list})
+    if idle:
+        with connect_db() as db:
+            db.executemany("UPDATE playlist_rooms SET status = 'CLOSED' WHERE id = ?", [(i,) for i in idle])
+    return jsonify({'success': True, 'data': room_list, 'server_time': now_iso()})
 
 
 @app.post('/api/rooms/<room>/playlist-rooms')
@@ -728,33 +743,35 @@ def create_playlist_room(room):
     playlist_id = data.get('playlist_id')
     title = str(data.get('title') or '').strip()
 
-    if not isinstance(playlist_id, int):
+    if not isinstance(playlist_id, int) or isinstance(playlist_id, bool):
         raise library.ValidationError('재생할 플레이리스트를 지정해주세요.')
 
     with connect_db() as db:
-        pl = db.execute("SELECT * FROM playlists WHERE id = ?", (playlist_id,)).fetchone()
+        pl = db.execute("""
+            SELECT p.*, u.user_id, u.nickname FROM playlists p JOIN users u ON p.owner_id = u.id WHERE p.id = ?
+        """, (playlist_id,)).fetchone()
         if not pl:
             return jsonify({'error': '플레이리스트를 찾을 수 없습니다.'}), 404
+        if not can_use_playlist(pl, room):
+            return jsonify({'error': '내 플레이리스트나 이 라운지에 공유된 플레이리스트로만 방을 만들 수 있습니다.'}), 403
 
         songs = unpack_songs(pl['songs'])
-        if not songs:
-            return jsonify({'error': '수록곡이 비어있는 플레이리스트입니다.'}), 400
+        first_idx = playable_index(songs, 0, 1)
+        if first_idx is None:
+            return jsonify({'error': '재생할 수 있는 유튜브 곡이 없는 플레이리스트입니다.'}), 400
 
-        first_track = songs[0]
-        first_video_id = first_track.get('video_id') if isinstance(first_track, dict) else None
         room_title = title if (1 <= len(title) <= 50) else f"{session['nickname']}님의 함께 듣기 방"
-        now_iso = datetime.now(timezone.utc).isoformat()
-
+        # 방장이 방에 들어와 재생을 시작하기 전까지는 일시정지 상태로 둡니다.
         cur = db.execute("""
             INSERT INTO playlist_rooms (
                 lounge_room, playlist_id, host_id, title,
                 current_track_index, current_video_id, current_position_sec, is_playing, synced_at
-            ) VALUES (?, ?, ?, ?, 0, ?, 0.0, 1, ?)
-        """, (room, playlist_id, session['user_pk'], room_title, first_video_id, now_iso))
+            ) VALUES (?, ?, ?, ?, ?, ?, 0.0, 0, ?)
+        """, (room, playlist_id, session['user_pk'], room_title, first_idx, songs[first_idx]['video_id'], now_iso()))
         new_room_id = cur.lastrowid
 
     # 라운지 전체에 새 방 개설 알림 브로드캐스트
-    hub.publish(room, 'playlist_room_created', {'room': room, 'room_id': new_room_id, 'title': room_title})
+    hub.publish(room, 'playlist_rooms_changed', {'room': room, 'room_id': new_room_id, 'title': room_title})
 
     return jsonify({
         'success': True,
@@ -816,8 +833,8 @@ def get_playlist_room_detail(room_id):
         duration,
     )
 
-    # 현재 곡 이후의 재생 예정 목록 (대기열)
-    upcoming_tracks = songs[cur_idx + 1:] if cur_idx + 1 < len(songs) else []
+    # 현재 곡 이후의 재생 예정 목록 (대기열, 재생 가능한 곡만)
+    upcoming_tracks = upcoming(songs, cur_idx)
     participants = hub.playlist_room_participants(room_id)
     is_host = (session['user_pk'] == r['host_id'])
 
@@ -843,6 +860,7 @@ def get_playlist_room_detail(room_id):
                 'is_playing': bool(r['is_playing']),
                 'synced_at': r['synced_at'],
             },
+            'server_time': now_iso(),
             'upcoming_tracks': upcoming_tracks,
             'all_tracks_count': len(songs),
             'participant_count': len(participants),
@@ -875,7 +893,7 @@ def control_playlist_room(room_id):
 
         data = body()
         action = data.get('action')
-        now_iso = datetime.now(timezone.utc).isoformat()
+        synced_at = now_iso()
 
         cur_idx = r['current_track_index']
         cur_pos = r['current_position_sec']
@@ -892,27 +910,24 @@ def control_playlist_room(room_id):
                     cur_pos = max(0.0, float(data['position_sec']))
             elif action == 'seek':
                 cur_pos = max(0.0, float(data.get('position_sec', 0.0)))
-            elif action == 'change_track':
-                new_idx = int(data.get('track_index', 0))
-                if 0 <= new_idx < len(songs):
-                    cur_idx = new_idx
-                    cur_pos = 0.0
-                    is_playing = 1
-            elif action == 'next_track':
-                if cur_idx + 1 < len(songs):
-                    cur_idx += 1
-                    cur_pos = 0.0
-                    is_playing = 1
-            elif action == 'prev_track':
-                if cur_idx - 1 >= 0:
-                    cur_idx -= 1
-                    cur_pos = 0.0
-                    is_playing = 1
+            elif action in ('change_track', 'next_track', 'prev_track'):
+                if action == 'change_track':
+                    new_idx = int(data.get('track_index', 0))
+                    new_idx = new_idx if 0 <= new_idx < len(songs) and is_playable(songs[new_idx]) else None
+                else:
+                    step = 1 if action == 'next_track' else -1
+                    new_idx = playable_index(songs, cur_idx + step, step)
+                if new_idx is not None:
+                    cur_idx, cur_pos, is_playing = new_idx, 0.0, 1
+                elif action == 'next_track':
+                    is_playing = 0  # 마지막 곡이 끝남
             else:
                 raise library.ValidationError('올바른 제어 액션을 지정해주세요.')
         except (TypeError, ValueError):
             raise library.ValidationError('재생 위치 또는 트랙 번호가 올바르지 않습니다.')
 
+        if not 0 <= cur_idx < len(songs):
+            cur_idx = playable_index(songs, 0, 1) or 0
         new_video_id = songs[cur_idx].get('video_id') if isinstance(songs[cur_idx], dict) else None
 
         db.execute("""
@@ -920,7 +935,7 @@ def control_playlist_room(room_id):
             SET current_track_index = ?, current_video_id = ?, current_position_sec = ?,
                 is_playing = ?, synced_at = ?
             WHERE id = ?
-        """, (cur_idx, new_video_id, cur_pos, is_playing, now_iso, room_id))
+        """, (cur_idx, new_video_id, cur_pos, is_playing, synced_at, room_id))
 
     sync_payload = {
         'room_id': room_id,
@@ -929,8 +944,9 @@ def control_playlist_room(room_id):
         'current_track': songs[cur_idx],
         'current_position_sec': cur_pos,
         'is_playing': bool(is_playing),
-        'synced_at': now_iso,
-        'upcoming_tracks': songs[cur_idx + 1:] if cur_idx + 1 < len(songs) else [],
+        'synced_at': synced_at,
+        'server_time': synced_at,
+        'upcoming_tracks': upcoming(songs, cur_idx),
     }
 
     # 방 접속 중인 모든 사용자에게 실시간 동기화 브로드캐스트
@@ -955,6 +971,7 @@ def close_playlist_room(room_id):
         db.execute("UPDATE playlist_rooms SET status = 'CLOSED' WHERE id = ?", (room_id,))
 
     hub.publish_playlist_room(room_id, 'room_closed', {'room_id': room_id})
+    hub.publish(r['lounge_room'], 'playlist_rooms_changed', {'room': r['lounge_room'], 'room_id': room_id})
     return jsonify({'success': True, 'message': '방이 성공적으로 종료되었습니다.'})
 
 
@@ -980,7 +997,7 @@ def send_room_message(room_id):
     if not (1 <= len(text) <= 300):
         raise library.ValidationError('메시지는 1~300자로 입력해주세요.')
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    created_at = now_iso()
     with connect_db() as db:
         room_row = db.execute("SELECT status FROM playlist_rooms WHERE id = ?", (room_id,)).fetchone()
         if not room_row or room_row['status'] == 'CLOSED':
@@ -989,7 +1006,7 @@ def send_room_message(room_id):
         cur = db.execute("""
             INSERT INTO room_messages (room_id, user_id, nickname, text, created_at)
             VALUES (?, ?, ?, ?, ?)
-        """, (room_id, session['user_id'], session['nickname'], text, now_iso))
+        """, (room_id, session['user_id'], session['nickname'], text, created_at))
         msg_id = cur.lastrowid
 
     msg_payload = {
@@ -998,7 +1015,7 @@ def send_room_message(room_id):
         'member_id': library.member_id(session['user_id']),
         'user': session['nickname'],
         'text': text,
-        'created_at': now_iso,
+        'created_at': created_at,
     }
 
     # 방 내부 참여자에게만 실시간 푸시
@@ -1062,7 +1079,10 @@ def playlist_room_events(room_id):
             'is_playing': bool(r['is_playing']),
             'synced_at': r['synced_at'],
         },
-        'upcoming_tracks': songs[cur_idx + 1:] if cur_idx + 1 < len(songs) else [],
+        'server_time': now_iso(),
+        'is_host': session['user_pk'] == r['host_id'],
+        'host': {'member_id': library.member_id(r['host_user_id']), 'nickname': r['host_nickname']},
+        'upcoming_tracks': upcoming(songs, cur_idx),
         'participants': hub.playlist_room_participants(room_id),
         'messages': room_chat_list,
         'self': member,

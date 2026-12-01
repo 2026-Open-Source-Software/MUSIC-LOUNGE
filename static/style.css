@@ -237,8 +237,11 @@ dialog { width: min(560px, 94vw); }
 .youtube-import .muted { font-size: 12px; line-height: 1.8; }
 .youtube-import .feedback:empty { display: none; }
 .track-artist { display: block; color: #687a63; font-size: 12px; }
-.mp3-controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0 12px; }
-.mp3-audio { display: block; width: 100%; margin: 16px 0; }
+.player-controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0 12px; }
+.player-stage { margin: 16px 0; }
+.yt-frame { position: relative; width: 100%; max-width: 640px; aspect-ratio: 16 / 9; min-height: 200px; border-radius: 12px; overflow: hidden; background: #000; }
+.yt-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.yt-offscreen { position: fixed; left: -10000px; top: 0; width: 200px; height: 200px; overflow: hidden; }
 .now-playing { color: #315f52; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .library-player { background: #edf2e7; border: 1px solid #d1dfc8; border-radius: 12px; padding: 16px; margin-top: 18px; }
 @media (max-width: 540px) { .import-controls { flex-direction: column; } }
@@ -275,10 +278,23 @@ dialog { width: min(560px, 94vw); }
 .collect-button.lounge-collect:disabled { background: transparent; color: #c3d9af; border-color: #c3d9af44; cursor: default; }
 .song-finder .collect-button:disabled { background: #ffffff08; color: #c3d9af; border-color: #c3d9af44; opacity: 1; }
 
-/* 라운지 플레이리스트의 함께 듣기 버튼 */
-.playlist-buttons { flex-wrap: wrap; justify-content: flex-end; }
-.together-btn { background: transparent; color: #c3d9af; border: 1px solid #c3d9af66; border-radius: 999px; padding: 6px 11px; font-size: 11px; font-weight: 700; white-space: nowrap; cursor: pointer; }
-.together-btn:hover { background: #c3d9af18; }
+/* 함께 듣기 방 */
+.listen-rooms { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); }
+.listen-rooms-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.listen-rooms-head h3 { margin: 4px 0 0; }
+.listen-room-list { list-style: none; padding: 0; margin: 12px 0 0; }
+.listen-room-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.listen-room-item .item-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+dialog.listen-room-dialog { width: min(1040px, 96vw); max-height: 94vh; overflow-y: auto; }
+.listen-room-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.listen-room-actions { display: flex; gap: 8px; }
+.listen-room-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 16px; }
+.listen-room-join { margin: 4px 0 8px; }
+.listen-room-people { list-style: none; padding: 0; margin: 0 0 16px; font-size: 14px; display: grid; gap: 6px; }
+.listen-room-messages { height: 300px; }
+.listen-room-messages .message strong { margin-right: 8px; }
+.player-controls button:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 820px) { .listen-room-body { grid-template-columns: 1fr; } }
 
 /* 라운지에 처음 들어왔을 때 AI 버튼 위에 뜨는 사용법 말풍선 */
 #ai-area { position: relative; }

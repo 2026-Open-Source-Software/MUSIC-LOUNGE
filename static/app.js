@@ -2,6 +2,7 @@ import { YoutubeImporter } from "./js/youtube-import.js";
 import { api, RoomConnection } from "./js/api.js";
 import { el, renderPlayer } from "./js/playlist-ui.js";
 import { collectButton } from "./js/collect.js";
+import { ListenRooms } from "./js/listen-room.js";
 const $ = (id) => document.getElementById(id);
 const importer = new YoutubeImporter({ dialog: "create-dialog", prefix: "create-import", songs: "playlist-songs", title: "playlist-title", submit: "create-submit" });
 let currentRoom = null;
@@ -43,7 +44,7 @@ function composerParts(tabId = activeChatTab) {
 }
 const AI_PLACEHOLDER = "분위기 입력 / 비우면 내 플리 기반 추천";
 const AI_MAX_REQUEST = 100;
-const AI_TIMEOUT_MS = 300000; // the LLM and YouTube lookups can be slow; the server has its own limits
+const AI_TIMEOUT_MS = 300000; // the LLM and catalog lookups can be slow; the server has its own limits
 let listeningParticipants = [];
 let listeningPlaylist = null;
 let playbackActive = false;
@@ -60,13 +61,41 @@ function reportListening() {
     });
 }
 function updateListeningPanel() {
-    const audio = $("player").querySelector("audio");
     $("listening-title").textContent = listeningPlaylist?.title || "음악을 골라보세요";
     $("listening-state").textContent = !listeningPlaylist ? "플레이리스트를 선택하면 여기에 표시됩니다." : playbackActive ? "지금 재생 중 · " + listeningPlaylist.user : "재생 대기 · 곡을 선택해 재생하세요.";
     document.querySelector(".mini-record").classList.toggle("is-playing", playbackActive);
     updateListeningControls();
+    renderAudience();
     $("playlist-chat-title").textContent = listeningPlaylist?.title || "플레이리스트를 선택해주세요";
     $("playlist-chat-description").textContent = listeningPlaylist ? "함께 음악을 듣는 사람들을 위한 채팅창입니다." : "플레이리스트를 선택해 채팅에 참여하세요.";
+}
+// Server presence gives each participant's playing playlist ids; show who plays the one open here.
+function renderAudience() {
+    const id = listeningPlaylist?.id;
+    const people = id == null ? [] : listeningParticipants.filter((person) => person.listening?.includes(id));
+    // Top-right button + dropdown
+    const box = document.querySelector(".listening-audience");
+    const summary = box.querySelector("summary");
+    summary.querySelector("span").textContent = id == null ? "—" : people.length;
+    summary.setAttribute("aria-label", id == null ? "청취자 목록 보기" : `청취자 ${people.length}명 목록 보기`);
+    box.querySelector(".listening-audience-heading").replaceChildren(el("strong", "", "함께 듣는 사람"), el("span", "", id == null ? "" : `${people.length}명 재생 중`));
+    box.querySelector("ul").replaceChildren(...(people.length ? people.map((person) => {
+        const item = el("li");
+        item.append(el("span", "listener-avatar", person.nickname.slice(0, 1)), el("span", "listener-name", person.nickname));
+        if (person.member_id === self) item.append(el("small", "listener-me", "나"));
+        return item;
+    }) : [el("li", "listener-empty", id == null ? "플레이리스트를 고르면 함께 듣는 사람이 보여요." : "아직 이 플레이리스트를 재생 중인 사람이 없어요.")]));
+    // Line under the player bar
+    const row = $("listening-together");
+    row.hidden = id == null;
+    if (row.hidden) return;
+    const others = people.filter((person) => person.member_id !== self);
+    row.title = people.map((person) => person.nickname).join(", ");
+    row.querySelector(".together-stack").replaceChildren(...people.slice(0, 3).map((person) => el("span", "together-avatar", person.nickname.slice(0, 1))));
+    const text = row.querySelector("p");
+    if (!others.length) { text.textContent = people.length ? "지금은 혼자 듣고 있어요" : "아직 함께 듣는 사람이 없어요"; return; }
+    const rest = people.length - 1;
+    text.replaceChildren(el("strong", "", others[0].nickname), rest ? `님 외 ${rest}명이 함께 듣는 중` : "님이 듣는 중");
 }
 function resetListening() {
     selectChatTab("main-chat-tab");
@@ -133,13 +162,20 @@ const connection = new RoomConnection((kind, data) => {
         appendMessage(data.message);
     } else if (kind === "playlists_changed") {
         refreshPlaylists();
+    } else if (kind === "playlist_rooms_changed") {
+        listenRooms.onLoungeEvent(kind);
     }
 }, updateStatus);
+const listenRooms = new ListenRooms({
+    getPlaylist: () => listeningPlaylist && listeningPlaylist.id === selectedPlaylist ? listeningPlaylist : null,
+    pauseLounge: () => $("player").player?.pause(),
+});
 
 async function loadRooms() {
     try {
         const rooms = await api("/api/rooms");
         $("room-cards").replaceChildren();
+        $("side-rooms").replaceChildren();
         Object.entries(rooms).forEach(([id, room]) => {
             const card = el("button", "room-card");
             card.type = "button";
@@ -147,6 +183,11 @@ async function loadRooms() {
             card.append( el("h3", "", room.name), el("p", "", "함께 듣는 공간으로 →"));
             card.addEventListener("click", () => enterRoom(id, room.name));
             $("room-cards").append(card);
+            const side = el("button", "side-room", room.name);
+            side.type = "button";
+            side.dataset.sideRoom = id;
+            side.addEventListener("click", () => { if (currentRoom === id) return; if (currentRoom) leaveRoom(); enterRoom(id, room.name); });
+            $("side-rooms").append(side);
         });
     } catch (error) { feedback(error); }
 }
@@ -173,11 +214,14 @@ function enterRoom(room, name) {
     $("player").replaceChildren(el("p", "", "♫ 플레이리스트를 선택해주세요."));
     renderPlaylists();
     connection.join(room);
+    listenRooms.setLounge(room);
+    markSideNav(room);
 }
 function leaveRoom() {
     closeAiResult();
     setAiMode(false);
     connection.leave();
+    listenRooms.clear();
     currentRoom = null;
     refreshId++;
     roomPlaylists = [];
@@ -189,6 +233,7 @@ function leaveRoom() {
     $("selection").classList.remove("hidden");
     $("player").replaceChildren();
     updateStatus("offline");
+    markSideNav("");
 }
 function renderParticipants(participants) {
     listeningParticipants = participants;
@@ -414,16 +459,17 @@ function showAiResult(result) {
     aiSongs = result.recommendations;
     $("ai-result-list").replaceChildren(...aiSongs.map((song) => {
         const item = el("li");
-        const link = el("a", "youtube-link", "YouTube ↗");
-        link.href = song.url; link.target = "_blank"; link.rel = "noopener";
+        const link = el("a", "youtube-link", song.playable === false ? "YouTube에서 찾기 ↗" : "YouTube ↗");
+        link.href = song.playable === false ? song.search_url : song.url; link.target = "_blank"; link.rel = "noopener";
         item.append(el("strong", "", song.title), el("span", "muted", `${song.artist ? ` · ${song.artist}` : ""}${formatDuration(song.duration)}`), link);
         return item;
     }));
     const stats = result.stats || {};
-    const notes = ["모두 음원 카탈로그(iTunes)에서 실제 발매곡으로 확인하고, 그 곡의 YouTube 영상을 연결했어요. 곡 이름은 카탈로그 표기예요."];
+    const notes = ["모두 음원 카탈로그(iTunes)에서 실제 발매곡으로 확인했어요. 곡 이름은 카탈로그 표기예요."];
+    const unplayable = aiSongs.filter((song) => song.playable === false).length;
+    if (unplayable) notes.push(`아직 라운지에 등록된 영상이 없는 ${unplayable}곡은 ‘YouTube에서 찾기’로 영상을 찾아 링크를 추가해주세요.`);
     if (stats.dropped) notes.push(`확인되지 않은 ${stats.dropped}곡은 뺐어요.`);
     if (stats.unavailable) notes.push("음원 확인 횟수 제한에 걸려 일부만 확인했어요. 1분쯤 뒤에 다시 추천받으면 더 나와요.");
-    if (result.mode === "related" && stats.mix_ok < stats.mix_total) notes.push(`YouTube 관련곡 ${stats.mix_total - stats.mix_ok}건은 가져오지 못했어요.`);
     $("ai-result-note").textContent = notes.join(" ");
     const context = result.context || {};
     const rows = [
@@ -496,7 +542,8 @@ $("ai-save-btn").addEventListener("click", async () => {
     const now = new Date();
     const title = `AI 추천 · ${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     try {
-        const songs = aiSongs.map(({ title, url, artist, duration }) => ({ title, url, artist, duration }));
+        const songs = aiSongs.filter((song) => song.playable !== false).map(({ title, url, artist, duration }) => ({ title, url, artist, duration }));
+        if (!songs.length) { $("ai-save-feedback").textContent = "저장할 수 있는 곡이 없어요. ‘YouTube에서 찾기’로 영상을 찾아 직접 추가해주세요."; button.disabled = false; return; }
         const playlist = await api("/api/me/playlists", "POST", { title, songs, room: currentRoom });
         $("ai-save-feedback").textContent = `‘${playlist.title}’으로 저장했어요. 아래 플레이어에서 바로 들을 수 있어요. 라운지 공유는 ‘내 플레이리스트 공유’에서 할 수 있어요.`;
         selectedPlaylist = null; // not shared to the room, so a room refresh must not clear it
@@ -508,6 +555,13 @@ $("ai-save-btn").addEventListener("click", async () => {
     }
 });
 $("back-btn").addEventListener("click", leaveRoom);
+// Sidebar: highlight the open lounge ("" = home), and let in-page menu links leave a room first.
+function markSideNav(room) {
+    document.querySelectorAll("[data-side-room]").forEach((node) => {
+        if (node.dataset.sideRoom === room) node.setAttribute("aria-current", "page"); else node.removeAttribute("aria-current");
+    });
+}
+document.querySelectorAll('.side-nav a[href*="#"]').forEach((link) => link.addEventListener("click", () => { if (currentRoom) leaveRoom(); }));
 $("show-all").addEventListener("click", () => { selectedMember = null; $("playlist-heading").textContent = "라운지의 음악"; clearPlayer(); renderPlaylists(); highlightMember(); });
 $("create-btn").addEventListener("click", () => { $("create-form").reset(); importer.reset(); $("create-feedback").textContent = ""; $("create-dialog").showModal(); });
 $("cancel-btn").addEventListener("click", () => $("create-dialog").close());
@@ -560,38 +614,43 @@ function formatPlaybackTime(value) {
     const seconds = Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
+const currentPlayer = () => $("player").player || null;
+let seeking = false;
+let controlsTimer = null;
 function updateListeningControls() {
-    const audio = $("player").querySelector("audio");
-    const ready = Boolean(audio?.getAttribute("src"));
-    const duration = Number.isFinite(audio?.duration) ? audio.duration : 0;
+    const player = currentPlayer();
+    if (!player && controlsTimer) { clearInterval(controlsTimer); controlsTimer = null; }
+    const ready = Boolean(player?.hasVideo());
+    const duration = ready ? player.duration() : 0;
+    const playing = Boolean(player?.isPlaying());
     $("listening-play").disabled = !ready;
-    $("listening-play").textContent = audio && !audio.paused ? "\u275a\u275a" : "\u25b6";
-    $("listening-play").setAttribute("aria-label", audio && !audio.paused ? "\uc77c\uc2dc \uc815\uc9c0" : "\uc7ac\uc0dd");
-    $("listening-time").textContent = formatPlaybackTime(audio?.currentTime);
+    $("listening-play").textContent = playing ? "\u275a\u275a" : "\u25b6";
+    $("listening-play").setAttribute("aria-label", playing ? "\uc77c\uc2dc \uc815\uc9c0" : "\uc7ac\uc0dd");
+    $("listening-time").textContent = formatPlaybackTime(player?.currentTime());
     $("listening-duration").textContent = formatPlaybackTime(duration);
     $("listening-seek").max = duration;
-    $("listening-seek").value = audio?.currentTime || 0;
+    if (!seeking) $("listening-seek").value = player?.currentTime() || 0;
     $("listening-seek").disabled = !ready || !duration;
-    $("listening-volume").disabled = !audio;
-    $("listening-volume").value = audio?.muted ? 0 : audio?.volume ?? 1;
+    $("listening-volume").disabled = !player;
+    $("listening-volume").value = player ? player.volume() : 1;
 }
-["timeupdate", "durationchange", "loadedmetadata", "emptied", "play", "pause", "ended", "volumechange"].forEach((type) => {
-    $("player").addEventListener(type, updateListeningControls, true);
+// IFrame 안의 재생 이벤트는 페이지로 전달되지 않으므로 재생 중에만 주기적으로 갱신합니다.
+$("player").addEventListener("playback-state", (event) => {
+    updateListeningControls();
+    clearInterval(controlsTimer);
+    controlsTimer = event.detail.playing ? setInterval(updateListeningControls, 500) : null;
 });
-$("listening-play").addEventListener("click", async () => {
-    const audio = $("player").querySelector("audio");
-    if (!audio) return;
-    if (audio.paused) { try { await audio.play(); } catch (error) { feedback(error); } }
-    else audio.pause();
+$("listening-play").addEventListener("click", () => {
+    const player = currentPlayer();
+    if (!player) return;
+    if (player.isPlaying()) player.pause(); else player.play();
 });
-$("listening-seek").addEventListener("input", (event) => {
-    const audio = $("player").querySelector("audio");
-    if (audio && Number.isFinite(audio.duration)) audio.currentTime = Number(event.target.value);
+$("listening-seek").addEventListener("input", () => { seeking = true; });
+$("listening-seek").addEventListener("change", (event) => {
+    seeking = false;
+    currentPlayer()?.seek(Number(event.target.value));
 });
-$("listening-volume").addEventListener("input", (event) => {
-    const audio = $("player").querySelector("audio");
-    if (audio) { audio.muted = false; audio.volume = Number(event.target.value); }
-});
+$("listening-volume").addEventListener("input", (event) => { currentPlayer()?.setVolume(Number(event.target.value)); });
 window.addEventListener("pagehide", () => connection.leave());
 window.addEventListener("pageshow", (event) => { if (event.persisted && currentRoom) connection.join(currentRoom); });
 loadRooms();

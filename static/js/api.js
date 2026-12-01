@@ -31,7 +31,7 @@ export class RoomConnection {
         this.onStatus("connecting");
         const source = new EventSource(`/api/rooms/${room}/events?connection=${token}`);
         this.source = source;
-        for (const kind of ["snapshot", "presence", "message", "playlists_changed", "closed"]) {
+        for (const kind of ["snapshot", "presence", "message", "playlists_changed", "playlist_rooms_changed", "closed"]) {
             source.addEventListener(kind, (event) => {
                 if (source !== this.source) return;
                 if (kind === "closed") { this.leave(); window.location.assign("/login"); return; }

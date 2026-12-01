@@ -6,7 +6,6 @@ services:
       - "8000:5000"
     environment:
       - FLASK_ENV=development
-      - YTDLP_SERVER_URL=http://ytdlp-server:5001
       - MUSIC_LOUNGE_DB=/app/instance/lounge.sqlite3
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma4}
@@ -15,16 +14,8 @@ services:
       - .:/app
       - db_data:/app/instance
     depends_on:
-      - ytdlp-server
       - db
       - ollama
-    restart: always
-
-  ytdlp-server:
-    build: ./ytdlp_server
-    container_name: music-lounge-ytdlp
-    ports:
-      - "5001:5001"
     restart: always
 
   db:
