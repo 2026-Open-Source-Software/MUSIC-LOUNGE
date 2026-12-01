@@ -5,17 +5,21 @@ services:
     ports:
       - "8000:5000"
     environment:
-      - FLASK_DEBUG=1
-      - SECRET_KEY=music-lounge-dev-secret-key
-      - MUSIC_LOUNGE_DB=/app/instance/lounge.sqlite3
-      - DB_PATH=/app/instance/lounge.sqlite3
+      - FLASK_DEBUG=${FLASK_DEBUG:-1}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY를 .env에 설정해주세요}
+      - DB_HOST=db
+      - DB_PORT=3306
+      - DB_NAME=${MYSQL_DATABASE:-music_lounge}
+      - DB_USER=${MYSQL_USER:?MYSQL_USER를 .env에 설정해주세요}
+      - DB_PASSWORD=${MYSQL_PASSWORD:?MYSQL_PASSWORD를 .env에 설정해주세요}
+      - DB_POOL_MIN=${DB_POOL_MIN:-2}
+      - DB_POOL_MAX=${DB_POOL_MAX:-20}
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma4}
-      - OLLAMA_TIMEOUT=300
-      - TZ=Asia/Seoul
+      - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-300}
+      - TZ=${TZ:-Asia/Seoul}
     volumes:
       - .:/app
-      - db_data:/app/instance
     depends_on:
       db:
         condition: service_healthy
@@ -24,53 +28,28 @@ services:
     restart: always
 
   db:
-    build:
-      context: .
-      dockerfile: Dockerfile.db
+    image: mysql:8.0
     container_name: music-lounge-db
     command:
-      - python
-      - -c
-      - |
-        import datetime, glob, os, sqlite3, time
-        from storage import init_db
-
-        init_db()
-        os.makedirs("/backups", exist_ok=True)
-        print("[DB] 스키마 초기화 완료, 자동 백업 대기 시작", flush=True)
-
-        while True:
-            time.sleep(3600)
-            db_path = os.environ.get("MUSIC_LOUNGE_DB", "/app/instance/lounge.sqlite3")
-            if os.path.exists(db_path):
-                ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-                dst_path = f"/backups/lounge_{ts}.sqlite3"
-                try:
-                    src = sqlite3.connect(db_path)
-                    dst = sqlite3.connect(dst_path)
-                    try:
-                        src.backup(dst)
-                    finally:
-                        dst.close()
-                        src.close()
-                    files = sorted(glob.glob("/backups/lounge_*.sqlite3"), reverse=True)
-                    for old_file in files[24:]:
-                        os.remove(old_file)
-                    print(f"[DB Backup] {dst_path} 저장 완료", flush=True)
-                except Exception as exc:
-                    print(f"[DB Backup Error] {exc}", flush=True)
-    volumes:
-      - db_data:/app/instance
-      - ./backups:/backups
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
     environment:
-      - MUSIC_LOUNGE_DB=/app/instance/lounge.sqlite3
-      - DB_PATH=/app/instance/lounge.sqlite3
-      - TZ=Asia/Seoul
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD를 .env에 설정해주세요}
+      - MYSQL_DATABASE=${MYSQL_DATABASE:-music_lounge}
+      - MYSQL_USER=${MYSQL_USER:?MYSQL_USER를 .env에 설정해주세요}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:?MYSQL_PASSWORD를 .env에 설정해주세요}
+      - TZ=${TZ:-Asia/Seoul}
+    ports:
+      - "${DB_EXTERNAL_PORT:-3307}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import os, sqlite3, sys; p='/app/instance/lounge.sqlite3'; sys.exit(0 if os.path.exists(p) and sqlite3.connect(p).execute('SELECT 1 FROM sqlite_master WHERE type=? AND name=?', ('table', 'room_messages')).fetchone() else 1)"]
-      interval: 2s
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 20
+      start_period: 15s
     restart: always
 
   ollama:
@@ -85,7 +64,6 @@ services:
       retries: 30
     restart: always
 
-  # 처음 한 번 모델을 내려받고 종료합니다. 이미 받은 모델은 볼륨에 남아 다시 받지 않습니다.
   ollama-pull:
     image: ollama/ollama:0.40.16
     container_name: music-lounge-ollama-pull
@@ -99,5 +77,5 @@ services:
     restart: "no"
 
 volumes:
-  db_data:
+  mysql_data:
   ollama_models:
