@@ -148,46 +148,35 @@ def index():
 
 @app.get('/login')
 def login():
-    return render_template('login.html')
+    return render_template('login.html', mode='login')
 
 
-@app.post('/login')
-def login_submit():
-    nickname = request.form.get('nickname', '').strip()
+@app.get('/signup')
+def signup():
+    return render_template('login.html', mode='signup')
+
+
+def safe_next(value):
+    """로그인 후 돌아갈 주소. 이 사이트 안의 경로('/...')만 허용하고 나머지는 마이페이지로 보냅니다."""
+    if isinstance(value, str) and value.startswith('/') and not value.startswith('//') and '\\' not in value:
+        parts = urlsplit(value)
+        if not parts.scheme and not parts.netloc:
+            return value
+    return url_for('mypage')
+
+
+def _credentials():
+    """아이디·비밀번호 형식 검사. 문제가 있으면 (None, None, 오류 응답)을 돌려줍니다."""
     user_id = request.form.get('user_id', '').strip()
     password = request.form.get('password', '')
-    tag = request.form.get('tag', '').strip() or None
-    profile_image = request.form.get('profile_image', '').strip() or None
-
     if not re.fullmatch(r'[A-Za-z0-9_]{4,20}', user_id):
-        return jsonify({'error': '아이디는 영문, 숫자, 밑줄(_) 4~20자로 입력해주세요.'}), 400
+        return None, None, (jsonify({'error': '아이디는 영문, 숫자, 밑줄(_) 4~20자로 입력해주세요.'}), 400)
     if not password.strip() or len(password) > 128:
-        return jsonify({'error': '비밀번호는 1~128자로 입력해주세요.'}), 400
+        return None, None, (jsonify({'error': '비밀번호는 1~128자로 입력해주세요.'}), 400)
+    return user_id, password, None
 
-    try:
-        with connect_db() as db:
-            account = db.execute(
-                'SELECT * FROM users WHERE user_id = ?',
-                (user_id,),
-            ).fetchone()
-            if account:
-                if account['status'] != 'ACTIVE':
-                    return jsonify({'error': '이용이 제한되거나 탈퇴한 계정입니다.'}), 403
-                if not check_password_hash(account['password_hash'], password):
-                    return jsonify({'error': '아이디 또는 비밀번호를 확인해주세요.'}), 401
-                nickname = account['nickname']
-                user_pk = account['id']
-            else:
-                if not (2 <= len(nickname) <= 20):
-                    return jsonify({'error': '닉네임은 2~20자로 입력해주세요.'}), 400
-                cursor = db.execute(
-                    'INSERT INTO users (user_id, password_hash, nickname, tag, profile_image) VALUES (?, ?, ?, ?, ?)',
-                    (user_id, generate_password_hash(password), nickname, tag, profile_image),
-                )
-                user_pk = cursor.lastrowid
-    except sqlite3.IntegrityError:
-        return jsonify({'error': '이미 생성된 아이디입니다. 다시 로그인해주세요.'}), 409
 
+def _sign_in(user_id, user_pk, nickname):
     hub.logout(session.get('session_id'))
     session.clear()
     session.update(
@@ -196,10 +185,48 @@ def login_submit():
         nickname=nickname,
         session_id=secrets.token_urlsafe(24),
     )
-
+    next_url = safe_next(request.form.get('next'))
     if request.accept_mimetypes.best == 'application/json':
-        return jsonify({'ok': True, 'redirect_url': url_for('mypage')})
-    return redirect(url_for('mypage'))
+        return jsonify({'ok': True, 'redirect_url': next_url})
+    return redirect(next_url)
+
+
+@app.post('/login')
+def login_submit():
+    """이미 가입한 계정으로만 로그인합니다. 새 계정은 /signup에서 만듭니다."""
+    user_id, password, error = _credentials()
+    if error:
+        return error
+    with connect_db() as db:
+        account = db.execute('SELECT * FROM users WHERE user_id = ?', (user_id,)).fetchone()
+    if not account or not check_password_hash(account['password_hash'], password):
+        return jsonify({'error': '아이디 또는 비밀번호를 확인해주세요. 처음이라면 회원가입을 해주세요.'}), 401
+    if account['status'] != 'ACTIVE':
+        return jsonify({'error': '이용이 제한되거나 탈퇴한 계정입니다.'}), 403
+    return _sign_in(user_id, account['id'], account['nickname'])
+
+
+@app.post('/signup')
+def signup_submit():
+    """새 계정을 만들고 바로 로그인합니다. 닉네임은 가입할 때만 받습니다."""
+    user_id, password, error = _credentials()
+    if error:
+        return error
+    nickname = request.form.get('nickname', '').strip()
+    if not (2 <= len(nickname) <= 20):
+        return jsonify({'error': '닉네임은 2~20자로 입력해주세요.'}), 400
+    tag = request.form.get('tag', '').strip() or None
+    profile_image = request.form.get('profile_image', '').strip() or None
+    try:
+        with connect_db() as db:
+            cursor = db.execute(
+                'INSERT INTO users (user_id, password_hash, nickname, tag, profile_image) VALUES (?, ?, ?, ?, ?)',
+                (user_id, generate_password_hash(password), nickname, tag, profile_image),
+            )
+            user_pk = cursor.lastrowid
+    except sqlite3.IntegrityError:
+        return jsonify({'error': '이미 사용 중인 아이디예요. 다른 아이디를 입력하거나 로그인해주세요.'}), 409
+    return _sign_in(user_id, user_pk, nickname)
 
 
 @app.get('/mypage')

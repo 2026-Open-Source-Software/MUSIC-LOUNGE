@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>로그인 | MUSIC LOUNGE</title>
+    <title>{{ '회원가입' if mode == 'signup' else '로그인' }} | MUSIC LOUNGE</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/lounge-home.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
@@ -34,33 +34,47 @@
         </aside>
         <section class="login-card" aria-labelledby="login-title">
             <div class="login-symbol" aria-hidden="true">♫</div>
+            {% set signing_up = mode == 'signup' %}
+            {% set next_query = ('?next=' ~ (request.args.get('next') | urlencode)) if request.args.get('next') else '' %}
             <p class="eyebrow">WELCOME TO THE LOUNGE</p>
-            <h1 id="login-title">나만의 음악을 시작해요</h1>
-            <p class="login-description">로그인하고 나만의 플레이리스트를 만들어보세요.</p>
+            <h1 id="login-title">{{ '처음 오셨군요, 반가워요' if signing_up else '나만의 음악을 시작해요' }}</h1>
+            <p class="login-description">{{ '아이디를 만들고 라운지에서 쓸 닉네임을 정해주세요.' if signing_up else '아이디와 비밀번호로 로그인하세요.' }}</p>
 
-            <form id="login-form" method="post" action="{{ url_for('login_submit') }}">
+            <nav class="auth-tabs" aria-label="로그인 또는 회원가입">
+                <a href="{{ url_for('login') }}{{ next_query }}" {% if not signing_up %}aria-current="page"{% endif %}>로그인</a>
+                <a href="{{ url_for('signup') }}{{ next_query }}" {% if signing_up %}aria-current="page"{% endif %}>회원가입</a>
+            </nav>
+
+            <form id="login-form" method="post" action="{{ url_for('signup_submit') if signing_up else url_for('login_submit') }}">
+                <input type="hidden" name="next" value="{{ request.args.get('next', '') }}">
+                {% if signing_up %}
                 <label for="nickname">닉네임</label>
                 <input id="nickname" name="nickname" type="text" placeholder="라운지에서 사용할 닉네임"
                        minlength="2" maxlength="20" autocomplete="nickname" required>
                 <p class="field-help">2~20자로 입력해주세요.</p>
+                {% endif %}
 
                 <label for="user-id">아이디</label>
                 <input id="user-id" name="user_id" type="text" placeholder="아이디를 입력해주세요"
                        minlength="4" maxlength="20" pattern="[A-Za-z0-9_]{4,20}"
                        title="영문, 숫자, 밑줄(_)을 사용해 4~20자로 입력해주세요."
                        autocomplete="username" autocapitalize="none" spellcheck="false" required>
-                <p class="field-help">영문, 숫자, 밑줄(_) 4~20자</p>
+                {% if signing_up %}<p class="field-help">영문, 숫자, 밑줄(_) 4~20자</p>{% endif %}
 
                 <label for="password">비밀번호</label>
                 <div class="password-field">
                     <input id="password" name="password" type="password" placeholder="비밀번호를 입력해주세요"
-                           maxlength="128" autocomplete="current-password" required>
+                           maxlength="128" autocomplete="{{ 'new-password' if signing_up else 'current-password' }}" required>
                     <button id="toggle-password" type="button" aria-controls="password" aria-pressed="false">표시</button>
                 </div>
                 <p id="login-feedback" class="login-feedback" role="status" aria-live="polite"></p>
-                <button class="primary full" type="submit">로그인</button>
+                <button class="primary full" type="submit">{{ '가입하고 시작하기' if signing_up else '로그인' }}</button>
             </form>
-            <p class="login-notice">처음 사용하는 아이디는 계정이 생성됩니다. 기존 아이디는 비밀번호로 로그인하세요.</p>
+            {% if signing_up %}
+            <p class="login-notice">이미 계정이 있나요? <a href="{{ url_for('login') }}{{ next_query }}">로그인하기</a></p>
+            {% else %}
+            <p class="login-notice">처음이신가요? <a href="{{ url_for('signup') }}{{ next_query }}">회원가입하기</a></p>
+            {% endif %}
             <a class="login-back" href="{{ url_for('index') }}">라운지 둘러보기 →</a>
         </section>
     </main>

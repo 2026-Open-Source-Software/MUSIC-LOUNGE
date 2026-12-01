@@ -11,7 +11,8 @@ toggle.addEventListener("click", () => {
     toggle.setAttribute("aria-pressed", String(visible));
 });
 
-nicknameInput.addEventListener("input", () => {
+// 닉네임은 회원가입 화면에만 있어요
+nicknameInput?.addEventListener("input", () => {
     nicknameInput.setCustomValidity(
         nicknameInput.value.trim().length < 2 ? "닉네임을 2자 이상 입력해주세요." : ""
     );
@@ -22,7 +23,7 @@ form.addEventListener("submit", async (event) => {
     if (!form.reportValidity()) return;
     const submit = form.querySelector('[type="submit"]');
     submit.disabled = true;
-    feedback.textContent = "로그인 요청 중…";
+    feedback.textContent = nicknameInput ? "가입하는 중…" : "로그인 요청 중…";
     try {
         const response = await fetch(form.action, {
             method: "POST",

@@ -63,3 +63,10 @@
     .topbar .logo { font-size: 18px; }
 }
 
+
+/* 로그인 / 회원가입 탭 */
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: -10px 0 4px; padding: 4px; border-radius: 999px; background: #ffffff0a; border: 1px solid #ffffff12; }
+.auth-tabs a { padding: 9px 0; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 700; text-align: center; text-decoration: none; }
+.auth-tabs a:hover { color: #eef1e9; }
+.auth-tabs a[aria-current] { background: var(--accent); color: #172016; }
+.login-notice a { color: var(--accent); font-weight: 700; }
