@@ -310,15 +310,8 @@ function renderPlaylists() {
             finally { like.disabled = false; }
         });
         const collect = collectButton(playlist, { className: "lounge-collect", onMessage: (text) => { $("collect-feedback").textContent = text; } });
-        const together = playlist.sample ? null : el("button", "together-btn", "함께 듣기");
-        if (together) {
-            together.type = "button";
-            together.dataset.playlistId = playlist.id;
-            together.setAttribute("aria-label", `${playlist.title} 함께 듣기`);
-            together.addEventListener("click", () => joinListenTogether(playlist));
-        }
         const buttons = el("div", "playlist-buttons");
-        buttons.append(like, ...(together ? [together] : []), ...(collect ? [collect] : []));
+        buttons.append(like, ...(collect ? [collect] : []));
         item.append(info, buttons);
         $("playlist-list").append(item);
     });
@@ -336,13 +329,6 @@ function renderPlaylists() {
         if (!playlist) clearPlayer();
         else if (JSON.stringify([playlist.title, playlist.songs, playlist.user]) !== playerVersion) showPlaylist(playlist);
     }
-}
-// 함께 듣기 참여 버튼. 방 만들기·입장·재생 동기화는 함께 듣기 API(/api/playlist-rooms) 연동 때
-// document의 "listen-together" 이벤트를 받아 처리하고 event.preventDefault()를 호출하면 됩니다.
-function joinListenTogether(playlist) {
-    const event = new CustomEvent("listen-together", { detail: { room: currentRoom, playlist }, cancelable: true });
-    if (!document.dispatchEvent(event)) return;
-    $("collect-feedback").textContent = `‘${playlist.title}’ 함께 듣기는 곧 연결될 예정이에요.`;
 }
 function highlightMember() {
     document.querySelectorAll(".participant").forEach((button) => {
