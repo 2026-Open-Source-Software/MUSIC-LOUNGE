@@ -188,6 +188,8 @@ select { display: block; width: 100%; border: 1px solid #cbd5c9; border-radius: 
 .player .muted { font-size: 12px; }
 .share-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .track-list { padding-left: 22px; margin: 18px 0; }
+/* 라운지에서 곡이 많은 플레이리스트를 골라도 함께 듣기 방이 밀려 내려가지 않도록 곡 목록만 스크롤 */
+.playlist-area .track-list { max-height: min(340px, 45vh); overflow-y: auto; overscroll-behavior: contain; padding-right: 8px; }
 .track-row { padding: 9px 0; border-bottom: 1px solid #cdd9c866; color: #38503d; overflow-wrap: anywhere; }
 .track-row:last-child { border-bottom: 0; }
 .track-row small { display: block; font-size: 11px; }
