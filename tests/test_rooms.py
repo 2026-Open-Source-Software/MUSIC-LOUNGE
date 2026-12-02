@@ -19,6 +19,8 @@ from storage import connect_db, init_db  # noqa: E402
 def setUpModule():
     os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
     init_db()
+    # 테스트에서는 나간 뒤 기다리지 않고 바로 방장 넘기기·빈 방 닫기를 확인해요
+    lounge.ROOM_DEPARTURE_GRACE_SECONDS = 0
 
 
 def vid(n):
@@ -188,6 +190,83 @@ class RoomTests(unittest.TestCase):
             self.assertTrue(data['is_playing'])
         finally:
             lounge.hub.playlist_room_leave(room_id, 't' * 32)
+
+    # ---- 방장이 나갔을 때 --------------------------------------------------------------------------
+
+    def join(self, room_id, user_id, token_char):
+        token = token_char * 32
+        lounge.hub.playlist_room_join(room_id, token, user_id, user_id, (user_id * 24)[:24])
+        return token
+
+    def leave(self, room_id, client, token):
+        response = client.post(f'/api/playlist-rooms/{room_id}/leave', json={'connection': token})
+        self.assertEqual(response.status_code, 200)
+
+    def status(self, room_id):
+        with connect_db() as db:
+            return db.execute('SELECT status, host_id FROM playlist_rooms WHERE id = %s', (room_id,)).fetchone()
+
+    def test_host_is_handed_to_oldest_member_when_host_leaves(self):
+        make_user('third_user')
+        room_id = self.room_id()
+        host_token = self.join(room_id, 'host_user', 'h')
+        guest_token = self.join(room_id, 'guest_user', 'g')
+        third_token = self.join(room_id, 'third_user', 'k')
+        try:
+            self.leave(room_id, self.host, host_token)
+            row = self.status(room_id)
+            self.assertEqual(row['status'], 'ACTIVE')
+            self.assertEqual(row['host_id'], self.guest_pk)  # 가장 먼저 들어온 남은 사람
+            # 새 방장은 재생을 조작할 수 있고, 예전 방장은 못 해요
+            self.assertEqual(self.control(room_id, client=self.guest, action='play', position_sec=0).status_code, 200)
+            self.assertEqual(self.control(room_id, client=self.host, action='pause', position_sec=1).status_code, 403)
+            self.assertTrue(self.guest.get(f'/api/playlist-rooms/{room_id}').get_json()['data']['is_host'])
+        finally:
+            for token in (guest_token, third_token):
+                lounge.hub.playlist_room_leave(room_id, token)
+
+    def test_host_change_is_announced(self):
+        room_id = self.room_id()
+        host_token = self.join(room_id, 'host_user', 'h')
+        guest_token = self.join(room_id, 'guest_user', 'g')
+        conn = lounge.hub.playlist_room_conns[room_id][guest_token]
+        try:
+            while not conn['queue'].empty():
+                conn['queue'].get_nowait()
+            self.leave(room_id, self.host, host_token)
+            events = []
+            while not conn['queue'].empty():
+                events.append(conn['queue'].get_nowait())
+            changed = [data for kind, data in events if kind == 'room_host_changed']
+            self.assertEqual(len(changed), 1)
+            self.assertEqual(changed[0]['host']['nickname'], 'guest_user')
+            self.assertNotIn('user_id', changed[0]['host'])
+        finally:
+            lounge.hub.playlist_room_leave(room_id, guest_token)
+
+    def test_room_closes_when_last_person_leaves(self):
+        room_id = self.room_id()
+        host_token = self.join(room_id, 'host_user', 'h')
+        guest_token = self.join(room_id, 'guest_user', 'g')
+        self.leave(room_id, self.guest, guest_token)
+        self.assertEqual(self.status(room_id)['status'], 'ACTIVE')  # 방장이 남아 있어요
+        self.leave(room_id, self.host, host_token)
+        self.assertEqual(self.status(room_id)['status'], 'CLOSED')
+        self.assertEqual(self.guest.get(f'/api/playlist-rooms/{room_id}').status_code, 404)
+
+    def test_host_keeps_room_when_reconnecting(self):
+        # 방장이 다른 탭(연결)으로 아직 남아 있으면 방장도 방도 그대로예요
+        room_id = self.room_id()
+        old_token = self.join(room_id, 'host_user', 'h')
+        new_token = self.join(room_id, 'host_user', 'n')
+        guest_token = self.join(room_id, 'guest_user', 'g')
+        try:
+            self.leave(room_id, self.host, old_token)
+            row = self.status(room_id)
+            self.assertEqual((row['status'], row['host_id']), ('ACTIVE', self.host_pk))
+        finally:
+            for token in (new_token, guest_token):
+                lounge.hub.playlist_room_leave(room_id, token)
 
 
 if __name__ == '__main__':
