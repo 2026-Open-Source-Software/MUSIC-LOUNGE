@@ -285,16 +285,27 @@ dialog { width: min(560px, 94vw); }
 .listen-room-list { list-style: none; padding: 0; margin: 12px 0 0; }
 .listen-room-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .listen-room-item .item-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-dialog.listen-room-dialog { width: min(1040px, 96vw); max-height: 94vh; overflow-y: auto; }
+/* 함께 듣기 방 창: 화면 높이에 맞춰 나누고, 곡 목록과 방 채팅만 안에서 스크롤해요. */
+dialog.listen-room-dialog[open] { width: min(1040px, 96vw); height: 94vh; max-height: 94vh; display: flex; flex-direction: column; overflow-y: auto; }
 .listen-room-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .listen-room-actions { display: flex; gap: 8px; }
-.listen-room-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 16px; }
+.listen-room-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 16px; flex: 1; min-height: 0; }
+.listen-room-main, .listen-room-side { display: flex; flex-direction: column; min-height: 0; }
+.listen-room-main .player-stage { margin: 0 0 8px; }
+.listen-room-main .yt-frame { max-width: min(640px, calc(26vh * 16 / 9)); min-height: 0; }
+.listen-room-main .now-playing { margin: 4px 0; }
+.listen-room-main .feedback { margin: 4px 0; }
+.listen-room-main .feedback:empty { display: none; }
+.listen-room-main .player-controls { margin: 8px 0; }
+.listen-room-main h3, .listen-room-side h3 { margin: 8px 0; }
+#listen-room-queue { flex: 1; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; margin: 0 0 8px; padding-right: 8px; }
+.listen-room-main .playback-help { margin: 0; font-size: 12px; }
 .listen-room-join { margin: 4px 0 8px; }
 .listen-room-people { list-style: none; padding: 0; margin: 0 0 16px; font-size: 14px; display: grid; gap: 6px; }
-.listen-room-messages { height: 300px; }
+.listen-room-messages { flex: 1; height: auto; min-height: 160px; }
 .listen-room-messages .message strong { margin-right: 8px; }
 .player-controls button:disabled { opacity: .45; cursor: not-allowed; }
-@media (max-width: 820px) { .listen-room-body { grid-template-columns: 1fr; } }
+@media (max-width: 820px) { .listen-room-body { grid-template-columns: 1fr; } dialog.listen-room-dialog[open] { height: auto; overflow-y: auto; } .listen-room-body { flex: none; } #listen-room-queue { flex: none; max-height: 240px; } .listen-room-messages { flex: none; height: 300px; } }
 
 /* 라운지에 처음 들어왔을 때 AI 버튼 위에 뜨는 사용법 말풍선 */
 #ai-area { position: relative; }
