@@ -299,7 +299,7 @@ dialog.listen-room-dialog[open] { width: min(1040px, 96vw); height: 94vh; max-he
 .listen-room-main .player-controls { margin: 8px 0; }
 .listen-room-main h3, .listen-room-side h3 { margin: 8px 0; }
 #listen-room-queue { flex: 1; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; margin: 0 0 8px; padding-right: 8px; }
-#listen-room-queue { position: relative; }
+#listen-room-queue { position: relative; padding-left: 34px; }
 #listen-room-queue .track-row.is-played { opacity: .45; }
 #listen-room-queue .track-row.is-current { color: #d8f0c4; font-weight: 650; background: #c5ddb01f; border-radius: 8px; padding-left: 8px; padding-right: 8px; }
 #listen-room-queue-count:empty { display: none; }
