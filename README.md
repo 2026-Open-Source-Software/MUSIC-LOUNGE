@@ -1,6 +1,6 @@
 # MUSIC LOUNGE
 
-장르별 라운지에서 YouTube 플레이리스트를 공유하고 실시간으로 대화하는 웹 앱입니다. Flask와 SQLite를 사용하며, 음악은 **YouTube 공식 임베드 플레이어(IFrame Player API)** 로 재생합니다. 서버는 음원을 내려받거나 저장하지 않습니다([저작권과 콘텐츠 정책](#저작권과-콘텐츠-정책)).
+장르별 라운지에서 YouTube 플레이리스트를 공유하고 실시간으로 대화하는 웹 앱입니다. Flask와 MySQL 8.0을 사용하며, 음악은 **YouTube 공식 임베드 플레이어(IFrame Player API)** 로 재생합니다. 서버는 음원을 내려받거나 저장하지 않습니다([저작권과 콘텐츠 정책](#저작권과-콘텐츠-정책)).
 
 - 원본 프로젝트: [2026-Open-Source-Software/MUSIC-LOUNGE](https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE)
 
@@ -24,8 +24,13 @@ Docker와 Docker Compose를 사용할 수 있는 환경에서 실행합니다.
 ```sh
 git clone https://github.com/2026-Open-Source-Software/MUSIC-LOUNGE.git
 cd MUSIC-LOUNGE
+cp .env.example .env   # SECRET_KEY와 MySQL 비밀번호를 원하는 값으로 바꿉니다
 docker compose up --build -d
 ```
+
+`.env`에 `SECRET_KEY`, `MYSQL_ROOT_PASSWORD`, `MYSQL_USER`, `MYSQL_PASSWORD`가 없으면 Compose가 실행을 거부합니다. `.env`는 Git에 올리지 않습니다.
+
+MySQL 볼륨이 비어 있는 첫 실행에서 `db/init.sql`이 자동으로 적용되어 테이블 7개·트리거·기본 라운지 4개가 만들어집니다. `web`은 `db`의 healthcheck가 통과한 뒤 시작합니다.
 
 처음 실행하면 `ollama-pull`이 AI 모델(`gemma4`, 약 6.6GB)을 내려받습니다. 다운로드가 끝나기 전에도 사이트와 "비슷한 곡 추천"은 사용할 수 있고, 분위기 추천만 완료 후 동작합니다. 진행 상황은 `docker compose logs -f ollama-pull`로 확인합니다.
 
@@ -41,7 +46,7 @@ docker compose logs -f web
 docker compose down
 ```
 
-`docker compose down` 후에도 DB 볼륨은 유지됩니다. `docker compose down -v`는 계정·플레이리스트·채팅이 담긴 볼륨을 삭제하므로 데이터 초기화가 필요한 경우에만 사용하세요.
+`docker compose down` 후에도 DB 볼륨은 유지됩니다. `docker compose down -v`는 계정·플레이리스트·채팅이 담긴 `mysql_data` 볼륨을 삭제하므로 데이터 초기화가 필요한 경우에만 사용하세요.
 
 ### 컨테이너 구조
 
@@ -50,8 +55,9 @@ flowchart LR
     Browser[브라우저] -->|localhost:8000| Web[web · Flask :5000]
     Browser -->|IFrame Player API · 영상 재생| YouTube[YouTube]
     Web -->|oEmbed · 제목·채널명만| YouTube
-    Web -->|SQLite 파일 읽기·쓰기| Volume[(db_data 볼륨)]
-    DB[db · Alpine 보조 컨테이너] ---|/data 마운트| Volume
+    Web -->|PyMySQL · 커넥션 풀 · db:3306| DB[db · MySQL 8.0]
+    Init[db/init.sql] -->|첫 실행 시 자동 적용| DB
+    DB --- Volume[(mysql_data 볼륨)]
     Web -->|HTTP · ollama:11434| Ollama[ollama · AI 모델]
     Pull[ollama-pull · 최초 모델 다운로드] -->|ollama pull| Ollama
     Ollama --- Models[(ollama_models 볼륨)]
@@ -59,49 +65,61 @@ flowchart LR
 
 | Compose 서비스 | 컨테이너명 | 역할 | 호스트 포트 | 마운트 |
 | --- | --- | --- | --- | --- |
-| `web` | `music-lounge-app` | 화면, 인증, REST API, SSE, SQLite 접근, oEmbed 곡 정보 조회 | `8000 → 5000` | 프로젝트 `.:/app`, `db_data:/app/instance` |
-| `db` | `music-lounge-db` | `db_data` 볼륨을 공유하는 Alpine 컨테이너 | 없음 | `db_data:/data` |
+| `web` | `music-lounge-app` | 화면, 인증, REST API, SSE, MySQL 접근, oEmbed 곡 정보 조회 | `8000 → 5000` | 프로젝트 `.:/app` |
+| `db` | `music-lounge-db` | MySQL 8.0 서버(`utf8mb4`). `mysqladmin ping`으로 준비 확인 | `DB_EXTERNAL_PORT → 3306` (`.env.example` 기준 3306, 미설정 시 3307) | `mysql_data:/var/lib/mysql`, `./db/init.sql` (읽기 전용) |
 | `ollama` | `music-lounge-ollama` | AI 노래 추천의 분위기 추천에 쓰는 로컬 LLM 서버 | 없음 (내부망 `ollama:11434`) | `ollama_models:/root/.ollama` |
 | `ollama-pull` | `music-lounge-ollama-pull` | `ollama`가 준비되면 모델을 내려받고 종료. 이미 받은 모델은 다시 받지 않음 | 없음 | 없음 |
 
-**SQLite는 `web` 프로세스가 직접 사용하는 파일 DB입니다.** `db` 컨테이너는 `tail -f /dev/null`로 유지되며 MySQL·PostgreSQL 같은 DB 서버를 실행하지 않습니다.
-
-Compose에서는 DB가 `/app/instance/lounge.sqlite3`에 저장됩니다. 이 경로는 이름 있는 `db_data` 볼륨에 연결되므로 호스트 프로젝트의 `instance/`와는 별개입니다. 음원 파일은 어디에도 저장하지 않습니다.
-
-`web`의 `depends_on`은 컨테이너 시작 순서를 지정합니다. `ollama`에만 준비 확인(healthcheck)이 있고 `ollama-pull`이 이를 기다립니다. 나머지 서비스는 준비 완료를 검사하지 않습니다.
+- `web`은 `db`가 healthy가 될 때까지 기다리고, `ollama`는 시작만 기다립니다. `ollama-pull`은 `ollama`의 healthcheck를 기다립니다.
+- `db/init.sql`은 **볼륨이 비어 있을 때 한 번만** 적용됩니다. 스키마를 바꾼 뒤에는 기존 볼륨에 직접 적용하거나 `docker compose down -v`로 초기화해야 합니다.
+- `db` 포트가 호스트에 열려 있으므로 로컬 실행·테스트나 DB 클라이언트에서 접속할 수 있습니다. 음원 파일은 어디에도 저장하지 않습니다.
 
 ## 로컬 개발 실행
 
-Docker 없이 실행할 때는 웹 앱 하나만 실행하면 됩니다. Dockerfile의 Python 버전은 3.11입니다.
+Docker 없이 웹 앱을 직접 실행할 때도 MySQL은 필요합니다. Compose의 `db`만 띄워 쓰는 것이 가장 간단합니다. Dockerfile의 Python 버전은 3.11입니다.
 
 ```sh
+cp .env.example .env            # 이미 있으면 생략
+docker compose up -d --wait db  # MySQL만 실행
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-export FLASK_DEBUG=1
 python app.py
 ```
 
-Windows PowerShell에서는 `python -m venv .venv`로 생성한 뒤 `.\.venv\Scripts\Activate.ps1`로 활성화하고, `$env:FLASK_DEBUG = '1'` 후 `python app.py`를 실행합니다.
+`storage.py`가 python-dotenv로 프로젝트의 `.env`를 읽으므로 따로 `export`할 필요가 없습니다(이미 설정된 환경 변수가 우선). `.env.example`의 `DB_HOST=127.0.0.1`, `DB_PORT=3306`은 `DB_EXTERNAL_PORT=3306`으로 열린 Compose `db`를 가리킵니다. 앱은 시작할 때 MySQL 접속과 필수 테이블 7개를 확인하며, 테이블이 없으면 `db/init.sql`을 먼저 적용하라는 오류로 종료합니다.
 
-직접 실행한 웹 앱은 http://localhost:5000/ 에서 열립니다. 5000번 포트가 사용 중이면 다음처럼 다른 포트로 실행합니다.
+Windows PowerShell에서는 `python -m venv .venv`로 생성한 뒤 `.\.venv\Scripts\Activate.ps1`로 활성화하고 `python app.py`를 실행합니다.
+
+직접 실행한 웹 앱은 http://localhost:5000/ 에서 열립니다. macOS는 AirPlay 수신기가 5000번 포트를 쓰는 경우가 많으니, 사용 중이면 다른 포트로 실행합니다(Compose `web`이 떠 있다면 8000번도 피하세요).
 
 ```sh
-python -m flask --app app run --host 127.0.0.1 --port 8000 --debug
+python -m flask --app app run --host 127.0.0.1 --port 8001 --debug
 ```
 
 HTML 파일을 직접 열거나 Live Server로 실행하면 Flask API와 템플릿이 동작하지 않습니다. 디버그 모드가 꺼져 있으면 Python·템플릿 변경 후 서버를 재시작하세요. CSS·JavaScript 변경이 보이지 않으면 브라우저를 강력 새로고침합니다.
 
 ### 환경 변수
 
+`.env.example`을 복사해 사용합니다. Compose는 `MYSQL_*` 값으로 MySQL 계정을 만들고 `web`에 `DB_*` 값을 넘기며, 로컬 실행은 `.env`의 `DB_*` 값을 직접 읽습니다.
+
 | 변수 | 기본값 | 설명 |
 | --- | --- | --- |
-| `MUSIC_LOUNGE_DB` | 프로젝트의 `instance/lounge.sqlite3` | SQLite 경로 |
-| `DB_PATH` | 미설정 | SQLite 경로 우선 지정. `MUSIC_LOUNGE_DB`보다 우선 |
-| `SECRET_KEY` | 프로세스 시작 시 임의 생성 | 로그인 세션 서명 키. 재시작 후 세션을 유지하려면 고정된 비밀 값 설정 |
-| `FLASK_DEBUG` | 미설정 | 웹 앱의 `python app.py` 실행 시 `1`이면 디버그 모드 |
+| `SECRET_KEY` | 로컬: 시작 시 임의 생성 / Compose: 필수 | 로그인 세션 서명 키. 재시작 후 세션을 유지하려면 고정된 비밀 값 설정 |
+| `FLASK_DEBUG` | 미설정 (Compose `1`) | `python app.py` 실행 시 `1`이면 디버그 모드 |
+| `TZ` | `Asia/Seoul` (Compose) | 컨테이너 시간대 |
+| `MYSQL_ROOT_PASSWORD` | Compose 필수 | MySQL root 비밀번호 |
+| `MYSQL_DATABASE` | `music_lounge` | Compose가 만드는 DB 이름 |
+| `MYSQL_USER`, `MYSQL_PASSWORD` | Compose 필수 | Compose가 만드는 앱 계정 |
+| `DB_EXTERNAL_PORT` | `3307` | `db` 컨테이너를 호스트에 여는 포트 (`.env.example`은 3306) |
+| `DB_HOST` | `127.0.0.1` | 앱이 접속할 MySQL 주소 (Compose `web`은 `db`) |
+| `DB_PORT` | `3307` | 앱이 접속할 MySQL 포트 (Compose `web`은 3306) |
+| `DB_NAME` | `music_lounge` | 앱이 사용할 DB 이름 |
+| `DB_USER`, `DB_PASSWORD` | `lounge_user`, 빈 값 | 앱이 사용할 MySQL 계정 |
+| `DB_POOL_MIN`, `DB_POOL_MAX` | `2`, `20` | DBUtils 커넥션 풀의 최소 유지·최대 연결 수 |
+| `TEST_DB_NAME` | `music_lounge_test` | 자동화 테스트가 사용할 DB 이름 |
 
-`.env` 파일을 자동으로 읽는 코드는 없습니다. 셸에서 설정하거나 Compose의 `environment`에 반영하세요. Compose에 있는 `FLASK_ENV=development`를 웹 앱이 직접 확인하지는 않으며, 현재 디버그 분기는 `FLASK_DEBUG`를 사용합니다.
+`DB_PORT` 기본값(3307)과 `.env.example`의 값(3306)이 다르니, `.env`를 쓰지 않을 때는 `DB_EXTERNAL_PORT`와 `DB_PORT`를 같은 값으로 맞추세요.
 
 ## 사용 방법
 
@@ -163,21 +181,21 @@ https://www.youtube.com/watch?v=M7lc1UVf-VE
 
 ## 저장·실시간 통신·미디어 처리
 
-### SQLite와 SSE
+### MySQL과 SSE
 
-`storage.py`가 시작 시 테이블을 생성하고 이전 스키마의 일부 컬럼·데이터를 마이그레이션합니다.
+스키마는 `db/init.sql` 하나로 관리합니다(InnoDB, `utf8mb4_unicode_ci`). `storage.py`는 테이블을 만들지 않고, PyMySQL·DBUtils 커넥션 풀을 관리하며 시작 시 필수 테이블 7개가 있는지 확인합니다(최대 20회 재시도). 요청마다 풀에서 연결을 빌려 성공하면 커밋하고 오류가 나면 롤백합니다.
 
 | 테이블 | 역할 |
 | --- | --- |
 | `users` | 계정, 비밀번호 해시, 닉네임, 프로필, 권한·상태 |
 | `lounges` | 장르별 라운지 정보 |
-| `playlists` | 소유자, 제목, 곡·공유 라운지 JSON(수집한 목록은 원본 정보 `collected_from` 포함), 좋아요 수, 생성·수정 시각 |
+| `playlists` | 소유자, 제목, 곡·공유 라운지 JSON(수집한 목록은 원본 정보 `collected_from` 포함), 좋아요 수, 생성·수정 시각. 샘플 목록 ID(1~8)와 겹치지 않게 ID는 9부터 시작 |
 | `playlist_likes` | 계정별 좋아요 매핑 |
 | `messages` | 라운지별 최근 채팅 100개 |
 | `playlist_rooms` | 함께 듣기 방: 라운지, 플레이리스트, 방장, 현재 곡 인덱스·영상 ID, 재생 위치·재생 여부·기준 시각(`synced_at`), 상태 |
 | `room_messages` | 함께 듣기 방 채팅 |
 
-좋아요 수와 목록 수정 시각은 SQLite 트리거로 갱신합니다. 비밀번호는 Werkzeug 해시로 저장합니다.
+좋아요 수와 목록 수정 시각은 MySQL 트리거(`trg_like_add`, `trg_like_remove`, `update_playlist_timestamp`)로 갱신합니다. 계정을 삭제하면 외래 키(`ON DELETE CASCADE`)로 그 계정의 플레이리스트·좋아요·함께 듣기 방도 삭제됩니다. 계정 정보 수정과 방 재생 제어는 `SELECT ... FOR UPDATE`로 행을 잠가 동시 수정을 막습니다. 비밀번호는 Werkzeug 해시로 저장합니다.
 
 브라우저의 `EventSource`가 참여자·메시지·공유 변경을 SSE로 받습니다. 메시지 작성과 청취 상태 변경은 인증된 HTTP POST를 사용합니다. 같은 계정의 여러 탭은 라운지별 한 명으로 집계하며, 재연결 시 스냅샷을 받습니다. 네트워크 단절 감지에는 heartbeat 전송까지 시간이 걸릴 수 있습니다.
 
@@ -215,9 +233,13 @@ https://www.youtube.com/watch?v=M7lc1UVf-VE
 | [Jinja2](https://github.com/pallets/jinja) | BSD-3-Clause | HTML 템플릿 (Flask 의존성) |
 | [itsdangerous](https://github.com/pallets/itsdangerous) | BSD-3-Clause | 로그인 세션 쿠키 서명 (Flask 의존성) |
 | [Requests](https://github.com/psf/requests) | Apache-2.0 | iTunes·oEmbed·Ollama HTTP 호출 |
-| [SQLite](https://sqlite.org) | Public Domain | 데이터베이스 |
+| [MySQL Community Server](https://github.com/mysql/mysql-server) | GPL-2.0 | 데이터베이스 (`mysql:8.0` 이미지) |
+| [PyMySQL](https://github.com/PyMySQL/PyMySQL) | MIT | MySQL 드라이버 |
+| [cryptography](https://github.com/pyca/cryptography) | Apache-2.0 · BSD-3-Clause | MySQL 8 기본 인증 방식(`caching_sha2_password`) 지원 (PyMySQL이 사용) |
+| [DBUtils](https://github.com/WebwareForPython/DBUtils) | MIT | DB 커넥션 풀 |
+| [python-dotenv](https://github.com/theskumar/python-dotenv) | BSD-3-Clause | 로컬 실행 시 `.env` 읽기 |
 | [Ollama](https://github.com/ollama/ollama) | MIT | AI 추천용 로컬 LLM 서버 |
-| [flake8](https://github.com/PyCQA/flake8) · [pip-audit](https://github.com/pypa/pip-audit) | MIT · Apache-2.0 | CI 린트·의존성 취약점 점검 |
+| [flake8](https://github.com/PyCQA/flake8) · [pip-audit](https://github.com/pypa/pip-audit) · [coverage.py](https://github.com/nedbat/coveragepy) | MIT · Apache-2.0 · Apache-2.0 | CI 린트·의존성 취약점 점검·테스트 커버리지 |
 
 - AI 모델 `gemma4`는 가중치가 공개된 모델(Gemma 이용약관)로, OSI 기준 오픈소스 라이선스는 아닙니다.
 - YouTube IFrame Player API·oEmbed, iTunes Search API는 오픈소스가 아닌 외부 서비스입니다.
@@ -228,13 +250,15 @@ https://www.youtube.com/watch?v=M7lc1UVf-VE
 ```text
 MUSIC-LOUNGE/
 ├── app.py                       # 화면·인증·REST API·SSE
-├── storage.py                   # SQLite 초기화·이전 스키마 마이그레이션
+├── storage.py                   # MySQL 커넥션 풀·연결 관리·필수 테이블 확인
 ├── playlist_service.py          # 곡 검증·목록 저장·공유·좋아요
 ├── realtime.py                  # 메모리 기반 연결·참여자·청취 상태
 ├── youtube_import.py            # 링크 정규화, 공식 oEmbed로 곡 정보 조회
 ├── sample_data.py               # 기본 라운지·샘플 목록
 ├── recommend_service.py         # AI 노래 추천: DB·Ollama, iTunes로 실존 확인
 ├── discovery_service.py         # 플레이리스트 찾기·수집
+├── db/
+│   └── init.sql                 # MySQL 스키마·트리거·기본 라운지 (Compose 첫 실행 시 자동 적용)
 ├── tests/
 │   ├── test_recommend.py        # AI 노래 추천 자동화 테스트
 │   ├── test_import.py           # oEmbed 곡 정보 가져오기 테스트
@@ -257,9 +281,12 @@ MUSIC-LOUNGE/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── docker-compose.gpu.yml       # 선택: Ollama NVIDIA GPU 설정
-├── requirements.txt             # 웹 앱 의존성: Flask·requests
-├── GIT_CONVENTION.md
-└── instance/                    # 실행 시 생성되는 DB (Git 제외)
+├── requirements.txt             # 웹 앱 의존성: Flask·requests·PyMySQL·DBUtils 등
+├── .env.example                 # 환경 변수 예시 (복사해서 .env로 사용, .env는 Git 제외)
+├── .github/
+│   ├── workflows/               # GitHub Actions CI
+│   └── scripts/smoke_test.sh    # 실행 중인 서버에 HTTP 요청을 보내는 스모크 테스트
+└── GIT_CONVENTION.md
 ```
 
 ## 주요 API
@@ -351,28 +378,46 @@ YouTube Music은 로그인 없이는 곡 검색 결과가 비어 있고(`ytmusic
 
 ## 검증과 현재 한계
 
-Compose 설정 문법을 확인합니다.
+Compose 설정 문법을 확인합니다(`.env`가 있어야 합니다).
 
 ```sh
 docker compose config --quiet
 ```
 
-AI 노래 추천, 곡 정보 가져오기, 함께 듣기 방, 플레이리스트 찾기·수집의 자동화 테스트는 다음 명령으로 실행합니다. iTunes·oEmbed·Ollama는 가짜 응답으로, DB는 임시 파일로 대체하므로 네트워크 없이 실행됩니다.
+AI 노래 추천, 곡 정보 가져오기, 함께 듣기 방, 플레이리스트 찾기·수집의 자동화 테스트는 **별도의 MySQL 테스트 DB**(`music_lounge_test`)를 사용합니다. 테스트가 테이블 데이터를 지우므로 실제 DB(`music_lounge`)와 분리해야 합니다. iTunes·oEmbed·Ollama는 가짜 응답으로 대체하므로 외부 네트워크 없이 실행됩니다.
+
+처음 한 번 Compose `db`에 테스트 DB를 만들고 스키마를 적용합니다.
+
+```sh
+docker compose up -d --wait db
+docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "CREATE DATABASE IF NOT EXISTS music_lounge_test; GRANT ALL PRIVILEGES ON music_lounge_test.* TO \`$MYSQL_USER\`@\`%\`;"'
+docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" music_lounge_test' < db/init.sql
+```
+
+이후에는 가상환경에서 테스트를 실행합니다. 접속 정보는 `.env`에서 읽습니다.
 
 ```sh
 python -m unittest discover -s tests -v
+```
+
+실행 중인 서버에는 CI와 같은 스모크 테스트를 돌릴 수 있습니다. 기본 주소는 `http://localhost:8000`이고 `BASE_URL`로 바꿀 수 있습니다. 테스트 계정 `ci_smoke_user`를 만들므로 실제 데이터가 있는 DB에서는 주의하세요.
+
+```sh
+bash .github/scripts/smoke_test.sh
 ```
 
 `develop`·`main`에 push하거나 PR을 열면 `.github/workflows/`의 GitHub Actions가 다음 검사를 자동으로 실행합니다. Ollama 모델 다운로드처럼 무거운 작업은 포함하지 않았습니다.
 
 | 워크플로 | 파일 | 검사 내용 |
 | --- | --- | --- |
-| 파이썬 자동화 테스트 | `python-tests.yml` | Python 3.11·3.12에서 `unittest` 실행 |
+| 파이썬 자동화 테스트 | `python-tests.yml` | MySQL 8.0 서비스에 `db/init.sql`을 적용한 뒤 Python 3.11·3.12에서 `unittest` 실행, 커버리지 요약과 HTML 리포트(3.11) 업로드 |
 | 파이썬 문법·린트 검사 | `python-lint.yml` | `compileall`, flake8 오류 수준(E9·F63·F7·F82) |
 | 프론트 JS 문법 검사 | `js-syntax.yml` | `static/**/*.js`에 `node --check` |
-| Docker Compose 설정 검사 | `compose-config.yml` | 기본·GPU 합친 설정 `config --quiet`, 서비스 4개 존재 확인 |
-| 웹 이미지 빌드 검사 | `docker-build-web.yml` | 루트 `Dockerfile` 빌드 후 `import app` 확인 |
+| Docker Compose 설정 검사 | `compose-config.yml` | `.env.example`로 기본·GPU 합친 설정 `config --quiet`, 서비스 4개 존재 확인 |
+| 웹 이미지 빌드 검사 | `docker-build-web.yml` | 루트 `Dockerfile` 빌드 후 MySQL에 스키마를 적용하고 이미지 안에서 `import app` 확인 |
+| 서버 실행 스모크 테스트 | `smoke-test.yml` | Compose로 `db`·`web`을 띄우고(Ollama 제외) `smoke_test.sh`로 주요 화면·API·로그인 흐름 확인 |
 | 의존성 보안 점검 | `dependency-audit.yml` | `pip-audit`로 알려진 취약점 점검 |
+| CodeQL 보안 분석 | `codeql.yml` | Python·JavaScript 정적 보안 분석(`security-and-quality` 쿼리) |
 
 실행 후 메인·로그인·마이페이지를 확인하고, 실제 YouTube 가져오기·임베드 재생·여러 브라우저의 SSE 채팅은 해당 실행 환경에서 별도로 확인해야 합니다.
 
@@ -382,4 +427,4 @@ python -m unittest discover -s tests -v
 
 브랜치·커밋·PR 규칙은 [GIT_CONVENTION.md](GIT_CONVENTION.md)를 따릅니다. 기능 브랜치에서 변경하고 `develop`을 대상으로 기능별 PR을 작성합니다. README 수정 PR 제목 예시는 `[docs][docs] 현재 구현 기준 실행·구조·기능 문서 갱신`입니다.
 
-DB/API 상세 자료는 [통합 명세](docs/music_lounge_db_api.md)를 참고하세요. 개별 명세와 현재 동작이 다르면 코드를 함께 확인해주세요. 현재 저장소에는 `LICENSE` 파일이 없습니다.
+DB 스키마를 바꿀 때는 `db/init.sql`을 수정하고, 필요하면 `storage.py`의 `REQUIRED_TABLES`도 함께 맞춥니다. DB/API 상세 자료는 [통합 명세](docs/music_lounge_db_api.md)를 참고하세요. 개별 명세와 현재 동작이 다르면 코드를 함께 확인해주세요. 현재 저장소에는 `LICENSE` 파일이 없습니다.
