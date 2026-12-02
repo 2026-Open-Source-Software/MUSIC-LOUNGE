@@ -9,3 +9,4 @@ instance/
 *.db
 .git
 .env
+backups/

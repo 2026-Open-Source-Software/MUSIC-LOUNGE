@@ -5,25 +5,51 @@ services:
     ports:
       - "8000:5000"
     environment:
-      - FLASK_ENV=development
-      - MUSIC_LOUNGE_DB=/app/instance/lounge.sqlite3
+      - FLASK_DEBUG=${FLASK_DEBUG:-1}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY를 .env에 설정해주세요}
+      - DB_HOST=db
+      - DB_PORT=3306
+      - DB_NAME=${MYSQL_DATABASE:-music_lounge}
+      - DB_USER=${MYSQL_USER:?MYSQL_USER를 .env에 설정해주세요}
+      - DB_PASSWORD=${MYSQL_PASSWORD:?MYSQL_PASSWORD를 .env에 설정해주세요}
+      - DB_POOL_MIN=${DB_POOL_MIN:-2}
+      - DB_POOL_MAX=${DB_POOL_MAX:-20}
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma4}
-      - OLLAMA_TIMEOUT=300
+      - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-300}
+      - TZ=${TZ:-Asia/Seoul}
     volumes:
       - .:/app
-      - db_data:/app/instance
     depends_on:
-      - db
-      - ollama
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_started
     restart: always
 
   db:
-    image: alpine:latest
+    image: mysql:8.0
     container_name: music-lounge-db
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD를 .env에 설정해주세요}
+      - MYSQL_DATABASE=${MYSQL_DATABASE:-music_lounge}
+      - MYSQL_USER=${MYSQL_USER:?MYSQL_USER를 .env에 설정해주세요}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:?MYSQL_PASSWORD를 .env에 설정해주세요}
+      - TZ=${TZ:-Asia/Seoul}
+    ports:
+      - "${DB_EXTERNAL_PORT:-3307}:3306"
     volumes:
-      - db_data:/data
-    command: tail -f /dev/null
+      - mysql_data:/var/lib/mysql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
     restart: always
 
   ollama:
@@ -38,7 +64,6 @@ services:
       retries: 30
     restart: always
 
-  # 처음 한 번 모델을 내려받고 종료합니다. 이미 받은 모델은 볼륨에 남아 다시 받지 않습니다.
   ollama-pull:
     image: ollama/ollama:0.40.16
     container_name: music-lounge-ollama-pull
@@ -52,5 +77,5 @@ services:
     restart: "no"
 
 volumes:
-  db_data:
+  mysql_data:
   ollama_models:

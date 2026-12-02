@@ -5,7 +5,7 @@ import re
 import sqlite3
 from urllib.parse import urlsplit, parse_qs
 
-from storage import connect_db
+from storage import connect_db, DBError
 from sample_data import ROOMS, SAMPLE_PLAYLISTS
 
 
@@ -25,7 +25,7 @@ def _available_rooms():
                 rooms[room_key] = {'name': row['name'], 'emoji': '🎵'}
             else:
                 rooms[room_key]['name'] = row['name']
-    except sqlite3.Error:
+    except DBError:
         pass
     return rooms
 
@@ -33,9 +33,9 @@ def _available_rooms():
 def _resolve_user_pk(db, user_id_or_pk):
     """정수형 user_pk(users.id) 또는 문자열 user_id(users.user_id)를 받아 정수 PK를 반환합니다."""
     if isinstance(user_id_or_pk, int):
-        row = db.execute('SELECT id FROM users WHERE id = ?', (user_id_or_pk,)).fetchone()
+        row = db.execute('SELECT id FROM users WHERE id = %s', (user_id_or_pk,)).fetchone()
         return row['id'] if row else None
-    row = db.execute('SELECT id FROM users WHERE user_id = ?', (str(user_id_or_pk),)).fetchone()
+    row = db.execute('SELECT id FROM users WHERE user_id = %s', (str(user_id_or_pk),)).fetchone()
     return row['id'] if row else None
 
 
@@ -197,17 +197,19 @@ def saved_playlists():
             ORDER BY p.id DESC
             '''
         ).fetchall()
-        nicknames = dict(db.execute('SELECT id, nickname FROM users').fetchall())
+        nicknames = {
+            r['id']: r['nickname']
+            for r in db.execute('SELECT id, nickname FROM users').fetchall()
+        }
     playlists = [_row_to_playlist(row) for row in rows]
     likes = {p['id']: p['likes'] for p in playlists}
     for p in playlists:
         origin = p['collected_from']
         if origin:
             if origin.get('owner_pk') in nicknames:
-                origin['nickname'] = nicknames[origin['owner_pk']]  # 원본 주인이 닉네임을 바꿔도 최신 닉네임 표시
-            origin['likes'] = likes.get(origin.get('playlist_id'))  # 원본이 삭제되면 None
+                origin['nickname'] = nicknames[origin['owner_pk']]
+            origin['likes'] = likes.get(origin.get('playlist_id'))
     return playlists
-
 
 def public(p):
     rooms = _available_rooms()
@@ -248,23 +250,22 @@ def create_playlist(user_id_or_pk, nickname, data, shared_room=None, collected_f
     songs_payload = _serialize_songs_col(room, shared_rooms, songs, collected_from)
 
     with connect_db() as db:
-        db.execute('BEGIN IMMEDIATE')
         user_pk = _resolve_user_pk(db, user_id_or_pk)
         if not user_pk:
             raise ValidationError('사용자 정보를 찾을 수 없습니다.')
 
-        next_id = max(8, db.execute('SELECT COALESCE(MAX(id), 0) FROM playlists').fetchone()[0]) + 1
-        db.execute(
-            'INSERT INTO playlists (id, owner_id, title, songs, likes) VALUES (?, ?, ?, ?, 0)',
-            (next_id, user_pk, title, songs_payload),
+        cur = db.execute(
+            'INSERT INTO playlists (owner_id, title, songs, likes) VALUES (%s, %s, %s, 0)',
+            (user_pk, title, songs_payload),
         )
+        next_id = cur.lastrowid
         row = db.execute(
             '''
             SELECT p.id, p.owner_id, p.title, p.songs, p.likes, p.created_at, p.updated_at,
                    u.user_id, u.nickname
             FROM playlists p
             JOIN users u ON p.owner_id = u.id
-            WHERE p.id = ?
+            WHERE p.id = %s
             ''',
             (next_id,),
         ).fetchone()
@@ -273,7 +274,6 @@ def create_playlist(user_id_or_pk, nickname, data, shared_room=None, collected_f
 
 def change_playlist(user_id_or_pk, playlist_id, data=None, delete=False, share=None):
     with connect_db() as db:
-        db.execute('BEGIN IMMEDIATE')
         user_pk = _resolve_user_pk(db, user_id_or_pk)
         row = db.execute(
             '''
@@ -281,7 +281,8 @@ def change_playlist(user_id_or_pk, playlist_id, data=None, delete=False, share=N
                    u.user_id, u.nickname
             FROM playlists p
             JOIN users u ON p.owner_id = u.id
-            WHERE p.id = ?
+            WHERE p.id = %s
+            FOR UPDATE
             ''',
             (playlist_id,),
         ).fetchone()
@@ -291,7 +292,7 @@ def change_playlist(user_id_or_pk, playlist_id, data=None, delete=False, share=N
         p = _row_to_playlist(row)
         affected = set(p['shared_rooms'])
         if delete:
-            db.execute('DELETE FROM playlists WHERE id = ?', (playlist_id,))
+            db.execute('DELETE FROM playlists WHERE id = %s', (playlist_id,))
         else:
             if share is not None:
                 room, enabled = share
@@ -308,7 +309,7 @@ def change_playlist(user_id_or_pk, playlist_id, data=None, delete=False, share=N
             affected.update(p['shared_rooms'])
             songs_payload = _serialize_songs_col(p['room'], p['shared_rooms'], p['songs'], p['collected_from'])
             db.execute(
-                'UPDATE playlists SET title = ?, songs = ? WHERE id = ?',
+                'UPDATE playlists SET title = %s, songs = %s WHERE id = %s',
                 (p['title'], songs_payload, playlist_id),
             )
     return public(p), affected
@@ -317,7 +318,6 @@ def change_playlist(user_id_or_pk, playlist_id, data=None, delete=False, share=N
 def like_playlist(user_id_or_pk, room, playlist_id):
     """playlist_likes 테이블에 INSERT/DELETE 하여 trg_like_add / trg_like_remove 트리거로 likes 자동 증감"""
     with connect_db() as db:
-        db.execute('BEGIN IMMEDIATE')
         user_pk = _resolve_user_pk(db, user_id_or_pk)
         row = db.execute(
             '''
@@ -325,7 +325,8 @@ def like_playlist(user_id_or_pk, room, playlist_id):
                    u.user_id, u.nickname
             FROM playlists p
             JOIN users u ON p.owner_id = u.id
-            WHERE p.id = ?
+            WHERE p.id = %s
+            FOR UPDATE
             ''',
             (playlist_id,),
         ).fetchone()
@@ -336,25 +337,25 @@ def like_playlist(user_id_or_pk, room, playlist_id):
                 return None
 
             existing = db.execute(
-                'SELECT 1 FROM playlist_likes WHERE user_id = ? AND playlist_id = ?',
+                'SELECT 1 FROM playlist_likes WHERE user_id = %s AND playlist_id = %s',
                 (user_pk, playlist_id),
             ).fetchone()
 
             if existing:
                 db.execute(
-                    'DELETE FROM playlist_likes WHERE user_id = ? AND playlist_id = ?',
+                    'DELETE FROM playlist_likes WHERE user_id = %s AND playlist_id = %s',
                     (user_pk, playlist_id),
                 )
                 is_liked = False
             else:
                 db.execute(
-                    'INSERT INTO playlist_likes (user_id, playlist_id) VALUES (?, ?)',
+                    'INSERT INTO playlist_likes (user_id, playlist_id) VALUES (%s, %s)',
                     (user_pk, playlist_id),
                 )
                 is_liked = True
 
             updated_likes = db.execute(
-                'SELECT likes FROM playlists WHERE id = ?',
+                'SELECT likes FROM playlists WHERE id = %s',
                 (playlist_id,),
             ).fetchone()['likes']
             return updated_likes, p['shared_rooms'], is_liked

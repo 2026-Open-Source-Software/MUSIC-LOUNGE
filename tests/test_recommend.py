@@ -1,18 +1,17 @@
 import json
 import os
 import random
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import requests
 
-_tmp = tempfile.mkdtemp()
-os.environ['MUSIC_LOUNGE_DB'] = str(Path(_tmp) / 'test.sqlite3')
-os.environ.pop('DB_PATH', None)
+from dotenv import load_dotenv
+
+load_dotenv(override=False)
+os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import app as lounge  # noqa: E402
@@ -22,13 +21,8 @@ from storage import connect_db, init_db  # noqa: E402
 
 
 def setUpModule():
-    # 여러 테스트 파일을 함께 실행해도 이 파일 전용 DB를 쓰도록 다시 지정합니다.
-    os.environ['MUSIC_LOUNGE_DB'] = str(Path(_tmp) / 'test.sqlite3')
+    os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
     init_db()
-
-
-def tearDownModule():
-    shutil.rmtree(_tmp, ignore_errors=True)
 
 
 def vid(n):
@@ -51,11 +45,11 @@ def itunes(*tracks, status=200):
 
 def make_user(user_id):
     with connect_db() as db:
-        row = db.execute('SELECT id FROM users WHERE user_id = ?', (user_id,)).fetchone()
+        row = db.execute('SELECT id FROM users WHERE user_id = %s', (user_id,)).fetchone()
         if row:
             return row['id']
         return db.execute(
-            "INSERT INTO users (user_id, password_hash, nickname) VALUES (?, 'x', ?)", (user_id, user_id)
+            "INSERT INTO users (user_id, password_hash, nickname) VALUES (%s, 'x', %s)", (user_id, user_id)
         ).lastrowid
 
 
@@ -93,18 +87,25 @@ class MatchingTests(unittest.TestCase):
 
     def test_covers_and_compilations_rejected(self):
         song_ = {'title': 'Ending Scene', 'artist': 'IU'}
-        for title in ['IU - Ending Scene (cover by 누구)', '아이유 IU Ending Scene 커버', 'IU Ending Scene 노래방 MR',
-                      'IU Ending Scene Piano Instrumental', 'IU 노래 모음 Ending Scene 1시간']:
+        for title in [
+            'IU - Ending Scene (cover by 누구)',
+            '아이유 IU Ending Scene 커버',
+            'IU Ending Scene 노래방 MR',
+            'IU Ending Scene Piano Instrumental',
+            'IU 노래 모음 Ending Scene 1시간',
+        ]:
             self.assertFalse(rec.video_matches(song_, title, 'x'), title)
 
     def test_karaoke_titles_and_channels_rejected(self):
         song_ = {'title': 'Through the Night', 'artist': 'IU'}
-        cases = [('[TJ노래방] 밤편지 - IU / TJ Karaoke', 'x'),
-                 ('밤 편지 - 아이유(Through the Night - IU) (KY.49492) / KY Karaoke', 'x'),
-                 ('IU - Through the Night', 'TJ노래방 공식 유튜브채널'),
-                 ('IU - Through the Night', '금영 노래방 공식 유튜브 채널'),
-                 ('IU - Through the Night (Melody) (Karaoke Version)', 'ZZang KARAOKE'),
-                 ('IU Through the Night 멜로디제거', 'x')]
+        cases = [
+            ('[TJ노래방] 밤편지 - IU / TJ Karaoke', 'x'),
+            ('밤 편지 - 아이유(Through the Night - IU) (KY.49492) / KY Karaoke', 'x'),
+            ('IU - Through the Night', 'TJ노래방 공식 유튜브채널'),
+            ('IU - Through the Night', '금영 노래방 공식 유튜브 채널'),
+            ('IU - Through the Night (Melody) (Karaoke Version)', 'ZZang KARAOKE'),
+            ('IU Through the Night 멜로디제거', 'x'),
+        ]
         for title, channel in cases:
             self.assertFalse(rec.video_matches(song_, title, channel), (title, channel))
         self.assertTrue(rec.video_matches(song_, 'IU - Through the Night [가사/Lyrics]', '웅키'))
@@ -118,8 +119,13 @@ class MatchingTests(unittest.TestCase):
     def test_spacing_differences_still_match(self):
         self.assertTrue(rec.video_matches({'title': '이런 엔딩', 'artist': '아이유'}, '아이유 - 이런엔딩 (Live)', 'x'))
         self.assertTrue(rec.video_matches({'title': 'BREATHE', 'artist': 'LEEHI'}, "LEE HI - '한숨 (BREATHE)' M/V", 'OfficialLEEHI'))
-        self.assertTrue(rec.video_matches({'title': 'Here I am Again', 'artist': 'Yerin Baek'},
-                                          '[사랑의 불시착 OST Part 4] 백예린 (Yerin Baek) - 다시 난, 여기 (Here I Am Again) MV', 'STONE MUSIC'))
+        self.assertTrue(
+            rec.video_matches(
+                {'title': 'Here I am Again', 'artist': 'Yerin Baek'},
+                '[사랑의 불시착 OST Part 4] 백예린 (Yerin Baek) - 다시 난, 여기 (Here I Am Again) MV',
+                'STONE MUSIC',
+            )
+        )
 
     def test_notes_in_brackets_do_not_loosen_the_match(self):
         song_ = {'title': 'Someone Like You (Live)', 'artist': 'Adele'}
@@ -138,8 +144,9 @@ class CatalogTests(Base):
         self.assertEqual(get.call_args.kwargs['params']['country'], 'US')
 
     def test_cache_and_budget(self):
-        with mock.patch.dict(os.environ, {'ITUNES_MAX_PER_MINUTE': '2'}), \
-             mock.patch.object(rec.requests, 'get', return_value=itunes(('A', 'B'))) as get:
+        with mock.patch.dict(os.environ, {'ITUNES_MAX_PER_MINUTE': '2'}), mock.patch.object(
+            rec.requests, 'get', return_value=itunes(('A', 'B'))
+        ) as get:
             rec.catalog.search('a')
             rec.catalog.search('a')  # cached
             rec.catalog.search('b')
@@ -156,7 +163,9 @@ class CatalogTests(Base):
                 rec.catalog.search('y')
 
     def test_confirm_candidate_prefers_the_same_song_else_a_real_one(self):
-        with mock.patch.object(rec.catalog, 'search', return_value=[{'title': 'Lilac', 'artist': 'IU'}, {'title': 'Ending Scene', 'artist': 'IU'}]):
+        with mock.patch.object(
+            rec.catalog, 'search', return_value=[{'title': 'Lilac', 'artist': 'IU'}, {'title': 'Ending Scene', 'artist': 'IU'}]
+        ):
             self.assertEqual(rec.confirm_candidate({'title': 'Ending Scene', 'artist': '아이유'})['title'], 'Ending Scene')
             self.assertEqual(rec.confirm_candidate({'title': '없는 노래', 'artist': 'IU'})['title'], 'Lilac')
         with mock.patch.object(rec.catalog, 'search', return_value=[]):
@@ -202,18 +211,29 @@ class RelatedTests(Base):
     seed_video = video(1, '밤편지')
 
     def test_only_confirmed_songs_with_catalog_names(self):
-        playlists = [together(self.seed_video, video(10, '[MV] IU(아이유) _ Ending Scene(이런 엔딩)'), video(11, "AKMU - '한숨' M/V"),
-                              video(12, 'IU Ending Scene cover'), video(13, '[MV] IU _ Lilac', '이지금 [IU Official]'))]
+        playlists = [
+            together(
+                self.seed_video,
+                video(10, '[MV] IU(아이유) _ Ending Scene(이런 엔딩)'),
+                video(11, "AKMU - '한숨' M/V"),
+                video(12, 'IU Ending Scene cover'),
+                video(13, '[MV] IU _ Lilac', '이지금 [IU Official]'),
+            )
+        ]
         with mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])):
             songs, stats = rec.recommend_related(self.seeds, playlists)
-        self.assertEqual([(s['video_id'], s['title'], s['artist']) for s in songs],
-                         [(vid(10), 'Ending Scene', 'IU'), (vid(13), 'LILAC', 'IU')])
+        self.assertEqual(
+            [(s['video_id'], s['title'], s['artist']) for s in songs],
+            [(vid(10), 'Ending Scene', 'IU'), (vid(13), 'LILAC', 'IU')],
+        )
         self.assertTrue(all(s['verified'] and s['playable'] for s in songs))
         self.assertEqual(stats['dropped'], 2)
 
     def test_stops_checking_once_enough(self):
         playlists = [together(self.seed_video, *[video(10 + i, f'[MV] IU _ Ending Scene {i}') for i in range(12)])]
-        with mock.patch.object(rec.catalog, 'search', side_effect=lambda term: [{'title': term.split(' ', 1)[1], 'artist': 'IU'}]) as search:
+        with mock.patch.object(
+            rec.catalog, 'search', side_effect=lambda term: [{'title': term.split(' ', 1)[1], 'artist': 'IU'}]
+        ) as search:
             songs, _ = rec.recommend_related(self.seeds, playlists, count=2)
         self.assertEqual(len(songs), 2)
         self.assertLessEqual(search.call_count, 3)
@@ -232,8 +252,9 @@ class RelatedTests(Base):
     def test_never_calls_youtube(self):
         """No scraping or YouTube search: the only outside call is the iTunes catalog."""
         playlists = [together(self.seed_video, video(10, '[MV] IU _ Ending Scene'))]
-        with mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])), \
-             mock.patch.object(rec.requests, 'get', side_effect=AssertionError('no HTTP expected')):
+        with mock.patch.object(rec.catalog, 'search', side_effect=lambda term: CATALOG.get(term, [])), mock.patch.object(
+            rec.requests, 'get', side_effect=AssertionError('no HTTP expected')
+        ):
             songs, _ = rec.recommend_related(self.seeds, playlists)
         self.assertEqual(len(songs), 1)
 
@@ -291,8 +312,9 @@ class RouteTests(Base):
 
     def test_related_mode_falls_back_to_ai_when_nothing_saved_together(self):
         library.create_playlist(self.me, 'me', {'title': '내 것', 'songs': [song(1, '밤편지')], 'room': 'ballad'})
-        with mock.patch.object(rec, '_chat_request', return_value=self.ollama([{'title': 'Lilac', 'artist': 'IU'}])) as chat, \
-             mock.patch.object(rec.catalog, 'search', return_value=[{'title': 'LILAC', 'artist': 'IU'}]):
+        with mock.patch.object(rec, '_chat_request', return_value=self.ollama([{'title': 'Lilac', 'artist': 'IU'}])) as chat, mock.patch.object(
+            rec.catalog, 'search', return_value=[{'title': 'LILAC', 'artist': 'IU'}]
+        ):
             data = self.post({}).get_json()
         self.assertEqual(data['mode'], 'request')
         self.assertIn('밤편지', chat.call_args[0][1]['messages'][1]['content'])
@@ -301,16 +323,18 @@ class RouteTests(Base):
         library.create_playlist(self.other, 'o', {'title': '등록', 'songs': [song(1, '[MV] IU(아이유) _ Ending Scene(이런 엔딩)')], 'room': 'ballad'})
         proposals = [{'title': 'Lilac', 'artist': 'IU'}, {'title': '없는노래', 'artist': '아이유'}, {'title': '진짜없음', 'artist': '가짜가수'}]
         catalog = {'없는노래 아이유': [{'title': 'Ending Scene', 'artist': 'IU'}], '진짜없음 가짜가수': [], 'Lilac IU': [{'title': 'LILAC', 'artist': 'IU'}]}
-        with mock.patch.object(rec, '_chat_request', return_value=self.ollama(proposals)) as chat, \
-             mock.patch.object(rec.catalog, 'search', side_effect=lambda term: catalog[term]), \
-             mock.patch.object(rec.requests, 'get', side_effect=AssertionError('YouTube must not be searched')):
+        with mock.patch.object(rec, '_chat_request', return_value=self.ollama(proposals)) as chat, mock.patch.object(
+            rec.catalog, 'search', side_effect=lambda term: catalog[term]
+        ), mock.patch.object(rec.requests, 'get', side_effect=AssertionError('YouTube must not be searched')):
             response = self.post({'request': '비 오는 날'})
         data = response.get_json()
         self.assertEqual(response.status_code, 200, data)
         songs = data['recommendations']
         # playable (already registered) first, then the one that only links to YouTube search
-        self.assertEqual([(s['video_id'], s['title'], s['playable']) for s in songs],
-                         [(vid(1), 'Ending Scene', True), (None, 'LILAC', False)])
+        self.assertEqual(
+            [(s['video_id'], s['title'], s['playable']) for s in songs],
+            [(vid(1), 'Ending Scene', True), (None, 'LILAC', False)],
+        )
         self.assertIn('search_query=', songs[1]['search_url'])
         self.assertEqual(data['stats']['dropped'], 1)
         self.assertEqual(data['stats']['replaced'], 1)
@@ -333,8 +357,9 @@ class RouteTests(Base):
             self.assertNotIn(word, text)
 
     def test_request_mode_nothing_confirmed(self):
-        with mock.patch.object(rec, '_chat_request', return_value=self.ollama([{'title': 'a', 'artist': 'b'}])), \
-             mock.patch.object(rec.catalog, 'search', return_value=[]):
+        with mock.patch.object(rec, '_chat_request', return_value=self.ollama([{'title': 'a', 'artist': 'b'}])), mock.patch.object(
+            rec.catalog, 'search', return_value=[]
+        ):
             response = self.post({'request': '아무거나'})
         self.assertEqual(response.status_code, 502)
 
