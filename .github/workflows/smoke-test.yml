@@ -18,33 +18,25 @@ jobs:
       - name: 코드 가져오기
         uses: actions/checkout@v4
 
-      - name: Buildx 준비
-        uses: docker/setup-buildx-action@v3
+      # 필수 환경변수(${VAR:?})를 채우기 위해 예시 env를 사용합니다.
+      - name: 예시 env 준비
+        run: cp .env.example .env
 
-      - name: 웹(Flask) 이미지 빌드
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          push: false
-          load: true
-          tags: music-lounge-web:smoke
-          cache-from: type=gha,scope=web
+      # MySQL이 healthcheck를 통과할 때까지 대기합니다. (db/init.sql 자동 적용)
+      - name: DB 컨테이너 실행
+        run: docker compose up -d --wait db
 
-      # Ollama 없이 웹 서버만 띄웁니다. DB는 컨테이너 안의 임시 SQLite 파일을 씁니다.
-      - name: 웹 서버 컨테이너 실행
-        run: |
-          docker run -d --name music-lounge-smoke -p 8000:5000 \
-            -e MUSIC_LOUNGE_DB=/tmp/smoke.sqlite3 \
-            music-lounge-web:smoke
+      # Ollama 없이 웹 서버만 띄웁니다.
+      - name: 웹 서버 컨테이너 빌드 및 실행
+        run: docker compose up -d --build --no-deps web
 
       - name: 주요 화면·API 응답 확인
         run: bash .github/scripts/smoke_test.sh
 
       - name: 실패 시 서버 로그 출력
         if: failure()
-        run: docker logs music-lounge-smoke
+        run: docker compose logs web db
 
       - name: 컨테이너 정리
         if: always()
-        run: docker rm -f music-lounge-smoke
+        run: docker compose down -v

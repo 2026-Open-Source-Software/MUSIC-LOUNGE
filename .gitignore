@@ -94,3 +94,4 @@ htmlcov/
 # Local account data and browser verification artifacts
 instance/
 .local-checks/
+backups/

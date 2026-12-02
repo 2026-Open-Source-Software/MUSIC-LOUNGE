@@ -1,15 +1,14 @@
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-_tmp = tempfile.mkdtemp()
-os.environ['MUSIC_LOUNGE_DB'] = str(Path(_tmp) / 'test.sqlite3')
-os.environ.pop('DB_PATH', None)
+from dotenv import load_dotenv
+
+load_dotenv(override=False)
+os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import app as lounge  # noqa: E402
@@ -18,12 +17,8 @@ from storage import connect_db, init_db  # noqa: E402
 
 
 def setUpModule():
-    os.environ['MUSIC_LOUNGE_DB'] = str(Path(_tmp) / 'test.sqlite3')
+    os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
     init_db()
-
-
-def tearDownModule():
-    shutil.rmtree(_tmp, ignore_errors=True)
 
 
 def vid(n):
@@ -36,11 +31,13 @@ def song(n):
 
 def make_user(user_id):
     with connect_db() as db:
-        row = db.execute('SELECT id FROM users WHERE user_id = ?', (user_id,)).fetchone()
+        row = db.execute('SELECT id FROM users WHERE user_id = %s', (user_id,)).fetchone()
         if row:
             return row['id']
-        return db.execute("INSERT INTO users (user_id, password_hash, nickname) VALUES (?, 'x', ?)",
-                          (user_id, user_id)).lastrowid
+        return db.execute(
+            "INSERT INTO users (user_id, password_hash, nickname) VALUES (%s, 'x', %s)",
+            (user_id, user_id),
+        ).lastrowid
 
 
 def client_for(pk, user_id):
@@ -60,11 +57,15 @@ class RoomTests(unittest.TestCase):
         self.guest_pk = make_user('guest_user')
         self.host = client_for(self.host_pk, 'host_user')
         self.guest = client_for(self.guest_pk, 'guest_user')
-        self.playlist = library.create_playlist(self.host_pk, 'host_user', {'title': '방 목록', 'songs': [song(1), song(2), song(3)], 'room': 'ballad'})
+        self.playlist = library.create_playlist(
+            self.host_pk, 'host_user', {'title': '방 목록', 'songs': [song(1), song(2), song(3)], 'room': 'ballad'}
+        )
 
     def create(self, client=None, playlist_id=None, lounge_room='ballad'):
-        return (client or self.host).post(f'/api/rooms/{lounge_room}/playlist-rooms',
-                                          json={'playlist_id': playlist_id or self.playlist['id']})
+        return (client or self.host).post(
+            f'/api/rooms/{lounge_room}/playlist-rooms',
+            json={'playlist_id': playlist_id or self.playlist['id']},
+        )
 
     def control(self, room_id, client=None, **data):
         return (client or self.host).post(f'/api/playlist-rooms/{room_id}/control', json=data)
@@ -92,14 +93,21 @@ class RoomTests(unittest.TestCase):
 
     def test_playlist_without_playable_songs_is_rejected(self):
         with connect_db() as db:
-            db.execute('UPDATE playlists SET songs = ? WHERE id = ?',
-                       (json.dumps({'room': 'ballad', 'shared_rooms': ['ballad'], 'songs': ['예전 곡 제목']}), self.playlist['id']))
+            db.execute(
+                'UPDATE playlists SET songs = %s WHERE id = %s',
+                (json.dumps({'room': 'ballad', 'shared_rooms': ['ballad'], 'songs': ['예전 곡 제목']}), self.playlist['id']),
+            )
         self.assertEqual(self.create().status_code, 400)
 
     def test_room_starts_paused_on_first_playable_song(self):
         with connect_db() as db:
-            db.execute('UPDATE playlists SET songs = ? WHERE id = ?', (json.dumps(
-                {'room': 'ballad', 'shared_rooms': ['ballad'], 'songs': ['예전 곡 제목', library.youtube_track(song(2))]}), self.playlist['id']))
+            db.execute(
+                'UPDATE playlists SET songs = %s WHERE id = %s',
+                (
+                    json.dumps({'room': 'ballad', 'shared_rooms': ['ballad'], 'songs': ['예전 곡 제목', library.youtube_track(song(2))]}),
+                    self.playlist['id'],
+                ),
+            )
         room_id = self.room_id()
         playback = self.guest.get(f'/api/playlist-rooms/{room_id}').get_json()['data']['playback']
         self.assertEqual(playback['current_track_index'], 1)
@@ -153,11 +161,11 @@ class RoomTests(unittest.TestCase):
         fresh, idle = self.room_id(), self.room_id()
         old = (datetime.now(timezone.utc) - timedelta(seconds=lounge.ROOM_IDLE_SECONDS + 60)).isoformat()
         with connect_db() as db:
-            db.execute('UPDATE playlist_rooms SET synced_at = ? WHERE id = ?', (old, idle))
+            db.execute('UPDATE playlist_rooms SET synced_at = %s WHERE id = %s', (old, idle))
         rooms = self.guest.get('/api/rooms/ballad/playlist-rooms').get_json()['data']
         self.assertEqual([r['room_id'] for r in rooms], [fresh])
         with connect_db() as db:
-            self.assertEqual(db.execute('SELECT status FROM playlist_rooms WHERE id = ?', (idle,)).fetchone()['status'], 'CLOSED')
+            self.assertEqual(db.execute('SELECT status FROM playlist_rooms WHERE id = %s', (idle,)).fetchone()['status'], 'CLOSED')
 
     def test_room_chat(self):
         room_id = self.room_id()

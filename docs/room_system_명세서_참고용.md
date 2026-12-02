@@ -25,39 +25,41 @@
 
 | 컬럼명 | 데이터 타입 | 제약 조건 | 기본값 | 설명 |
 | :--- | :--- | :--- | :--- | :--- |
-| `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | 자동 증가 | 방 고유 식별 번호 |
-| `lounge_room` | TEXT | NOT NULL, FK -> lounges(room) ON DELETE CASCADE | - | 방이 개설된 장르 라운지 코드 (`hiphop` 등) |
-| `playlist_id` | INTEGER | NOT NULL, FK -> playlists(id) ON DELETE CASCADE | - | 재생 대상 플레이리스트 ID |
-| `host_id` | INTEGER | NOT NULL, FK -> users(id) ON DELETE CASCADE | - | 방 호스트(개설자)의 회원 번호 (`users.id`) |
-| `title` | TEXT | NOT NULL | - | 방 표시 제목 (미지정 시 `"{닉네임}님의 함께 듣기 방"`) |
-| `status` | TEXT | NOT NULL CHECK(status IN ('ACTIVE', 'PAUSED', 'CLOSED')) | 'ACTIVE' | 방 활성화 상태 |
-| `current_track_index` | INTEGER | NOT NULL | 0 | 현재 재생 중인 곡의 인덱스 (0부터 시작) |
-| `current_video_id` | TEXT | NULL | NULL | 현재 재생 중인 곡의 유튜브 Video ID |
-| `current_position_sec`| REAL | NOT NULL | 0.0 | 마지막 기준 재생 위치 (초 단위) |
-| `is_playing` | INTEGER | NOT NULL CHECK(is_playing IN (0, 1)) | 1 | 1: 재생 중, 0: 일시 정지 |
-| `synced_at` | TEXT | NOT NULL | - | 마지막 상태 변경 UTC ISO-8601 타임스탬프 |
+| `id` | INT | PRIMARY KEY AUTO_INCREMENT | 자동 증가 | 방 고유 식별 번호 |
+| `lounge_room` | VARCHAR(64) | NOT NULL, FK -> lounges(room) ON DELETE CASCADE | - | 방이 개설된 장르 라운지 코드 (`hiphop` 등) |
+| `playlist_id` | INT | NOT NULL, FK -> playlists(id) ON DELETE CASCADE | - | 재생 대상 플레이리스트 ID |
+| `host_id` | INT | NOT NULL, FK -> users(id) ON DELETE CASCADE | - | 방 호스트(개설자)의 회원 번호 (`users.id`) |
+| `title` | VARCHAR(100) | NOT NULL | - | 방 표시 제목 (미지정 시 `"{닉네임}님의 함께 듣기 방"`) |
+| `status` | VARCHAR(16) | NOT NULL, CHECK (status IN ('ACTIVE', 'PAUSED', 'CLOSED')) | 'ACTIVE' | 방 활성화 상태 |
+| `current_track_index` | INT | NOT NULL | 0 | 현재 재생 중인 곡의 인덱스 (0부터 시작) |
+| `current_video_id` | VARCHAR(32) | NULL | NULL | 현재 재생 중인 곡의 유튜브 Video ID |
+| `current_position_sec`| DOUBLE | NOT NULL | 0.0 | 마지막 기준 재생 위치 (초 단위) |
+| `is_playing` | TINYINT(1) | NOT NULL, CHECK (is_playing IN (0, 1)) | 1 | 1: 재생 중, 0: 일시 정지 (방 생성 시에는 0으로 저장) |
+| `synced_at` | VARCHAR(64) | NOT NULL | - | 마지막 상태 변경 UTC ISO-8601 타임스탬프 |
 | `created_at` | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 방 생성 일시 |
-| `updated_at` | DATETIME | NOT NULL | CURRENT_TIMESTAMP | 최종 상태 수정 일시 (트리거 자동 갱신) |
+| `updated_at` | DATETIME | NOT NULL, ON UPDATE CURRENT_TIMESTAMP | CURRENT_TIMESTAMP | 최종 상태 수정 일시 (행이 바뀔 때 MySQL이 자동 갱신) |
 
 ### (2) 방 내부 전용 채팅 (`room_messages`)
 방 참여자 간에 오가는 실시간 대화 내역을 격리 보관합니다.
 
 | 컬럼명 | 데이터 타입 | 제약 조건 | 설명 |
 | :--- | :--- | :--- | :--- |
-| `id` | INTEGER | PRIMARY KEY AUTOINCREMENT | 메시지 고유 번호 |
-| `room_id` | INTEGER | NOT NULL, FK -> playlist_rooms(id) ON DELETE CASCADE | 소속 방 번호 |
-| `user_id` | TEXT | NOT NULL | 작성자 로그인 아이디 (`users.user_id`) |
-| `nickname` | TEXT | NOT NULL | 메시지 작성 시점의 닉네임 |
-| `text` | TEXT | NOT NULL (1~300자) | 채팅 본문 내용 |
-| `created_at` | TEXT | NOT NULL | 작성 시각 (UTC ISO-8601) |
+| `id` | INT | PRIMARY KEY AUTO_INCREMENT | 메시지 고유 번호 |
+| `room_id` | INT | NOT NULL, FK -> playlist_rooms(id) ON DELETE CASCADE | 소속 방 번호 |
+| `user_id` | VARCHAR(64) | NOT NULL | 작성자 로그인 아이디 (`users.user_id`) |
+| `nickname` | VARCHAR(64) | NOT NULL | 메시지 작성 시점의 닉네임 |
+| `text` | VARCHAR(500) | NOT NULL (1~300자) | 채팅 본문 내용 |
+| `created_at` | VARCHAR(64) | NOT NULL | 작성 시각 (UTC ISO-8601) |
 
-### (3) 추가 인덱스 및 트리거
+### (3) 추가 인덱스 및 자동 갱신
+두 테이블 모두 [`db/init.sql`](../db/init.sql)에 정의되어 있습니다(MySQL 8.0, InnoDB, `utf8mb4`).
+
 - **인덱스:**
   - `idx_playlist_rooms_lounge`: `playlist_rooms(lounge_room, status)` — 라운지별 활성 방 목록 고속 조회
   - `idx_playlist_rooms_host`: `playlist_rooms(host_id)` — 호스트별 개설 방 조회
   - `idx_room_messages_room_id`: `room_messages(room_id, id)` — 방 내부 최근 채팅 100건 고속 조회
-- **트리거:**
-  - `update_playlist_room_timestamp`: `playlist_rooms` 테이블의 행이 업데이트될 때 `updated_at = CURRENT_TIMESTAMP`로 자동 갱신
+- **자동 갱신:** 별도 트리거 없이 `updated_at` 컬럼의 `ON UPDATE CURRENT_TIMESTAMP`로 행 수정 시각을 갱신합니다.
+- **동시성:** 재생 제어(`/control`)와 방 종료(`DELETE`)는 `SELECT ... FOR UPDATE`로 방 행을 잠근 뒤 호스트 여부를 확인하고 갱신합니다.
 
 ---
 

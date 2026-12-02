@@ -18,6 +18,10 @@ jobs:
       - name: 코드 가져오기
         uses: actions/checkout@v4
 
+      # 필수 환경변수(${VAR:?})를 채우기 위해 예시 env를 사용합니다.
+      - name: 예시 env 준비
+        run: cp .env.example .env
+
       - name: 기본 설정 검사
         run: docker compose -f docker-compose.yml config --quiet
 
