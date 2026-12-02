@@ -113,6 +113,12 @@ class RoomTests(unittest.TestCase):
         self.assertEqual(playback['current_track_index'], 1)
         self.assertFalse(playback['is_playing'])
 
+    def test_room_tracks_keep_playlist_index_and_skip_unplayable(self):
+        songs = ['예전 곡 제목', library.youtube_track(song(2)), library.youtube_track(song(3))]
+        tracks = lounge.room_tracks(songs)
+        self.assertEqual([t['index'] for t in tracks], [1, 2])
+        self.assertEqual(tracks[0]['title'], '곡2')
+
     # ---- 재생 제어 -----------------------------------------------------------------------------
 
     def test_only_host_controls_playback(self):

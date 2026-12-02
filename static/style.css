@@ -294,6 +294,11 @@ dialog { width: min(560px, 94vw); }
 .listen-room-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .listen-room-actions { display: flex; gap: 8px; }
 .listen-room-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 16px; }
+#listen-room-queue { position: relative; }
+#listen-room-queue .track-row.is-played { opacity: .45; }
+#listen-room-queue .track-row.is-current { color: #d8f0c4; font-weight: 650; background: #c5ddb01f; border-radius: 8px; padding-left: 8px; padding-right: 8px; }
+#listen-room-queue-count:empty { display: none; }
+.now-badge { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 999px; background: #c5ddb0; color: #1b2a1d; font-size: 11px; font-weight: 700; vertical-align: 1px; }
 .listen-room-join { margin: 4px 0 8px; }
 .listen-room-people { list-style: none; padding: 0; margin: 0 0 16px; font-size: 14px; display: grid; gap: 6px; }
 /* "함께 듣기" 탭 */

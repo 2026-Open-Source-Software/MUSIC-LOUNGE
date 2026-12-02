@@ -101,6 +101,7 @@ class ListenSession {
         this.isHost = false;
         this.playback = null;
         this.queue = [];
+        this.tracks = [];
         this.clockOffset = 0;
         this.joined = false;
         this.loadedVideo = null;
@@ -160,10 +161,35 @@ class ListenSession {
         const track = this.playback?.current_track;
         const where = this.playback ? `${this.playback.is_playing ? "재생 중" : "일시정지"} · ${formatTime(this.expectedPosition())}` : "";
         $("listen-room-now").textContent = track ? `♪ ${track.title}${track.artist ? ` · ${track.artist}` : ""}  (${where})` : "재생할 곡이 없어요.";
-        $("listen-room-queue").replaceChildren(...(this.queue.length
-            ? this.queue.map((song) => el("li", "track-row", song.title))
-            : [el("li", "muted", "다음 곡이 없어요.")]));
+        this.renderQueue();
         this.renderControls();
+    }
+    // 전체 곡 목록에서 지금 재생 중인 곡을 표시하고, 그 곡이 보이도록 목록을 스크롤합니다.
+    renderQueue() {
+        const list = $("listen-room-queue");
+        const current = this.playback?.current_track_index;
+        if (!this.tracks.length) {
+            $("listen-room-queue-count").textContent = "";
+            list.replaceChildren(...(this.queue.length
+                ? this.queue.map((song) => el("li", "track-row", song.title))
+                : [el("li", "muted", "다음 곡이 없어요.")]));
+            return;
+        }
+        const order = this.tracks.findIndex((track) => track.index === current);
+        $("listen-room-queue-count").textContent = order >= 0 ? `${order + 1} / ${this.tracks.length}` : `${this.tracks.length}곡`;
+        list.replaceChildren(...this.tracks.map((track, i) => {
+            const state = i === order ? " is-current" : (order >= 0 && i < order ? " is-played" : "");
+            const row = el("li", `track-row${state}`, track.title);
+            if (track.artist) row.append(el("small", "track-artist", track.artist));
+            if (i === order) {
+                row.setAttribute("aria-current", "true");
+                row.prepend(el("span", "now-badge", this.playback?.is_playing ? "재생 중" : "일시정지"));
+            }
+            return row;
+        }));
+        const row = list.querySelector(".is-current");
+        if (row && order !== this.renderedOrder) list.scrollTop = row.offsetTop - list.clientHeight / 3;
+        this.renderedOrder = order;
     }
     renderPeople(participants) {
         $("listen-room-count").textContent = `${participants.length}명`;
@@ -236,6 +262,8 @@ class ListenSession {
         this.renderPeople(data.participants || []);
         this.playback = data.playback;
         this.queue = data.upcoming_tracks || [];
+        this.tracks = data.tracks || [];
+        this.renderedOrder = null;
         this.renderPlayback();
         this.apply();
     }
