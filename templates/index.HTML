@@ -55,6 +55,29 @@
             <div><div class="eyebrow">LISTEN TOGETHER</div><h2 id="room-title"></h2></div>
             <button class="secondary" id="back-btn" type="button">← 라운지 나가기</button>
         </div>
+        <section id="listen-room-panel" class="panel listen-room-panel" aria-labelledby="listen-room-title" hidden>
+            <div class="listen-room-head">
+                <div><div class="eyebrow">LISTEN TOGETHER · 함께 듣는 중</div><h2 id="listen-room-title"></h2><p id="listen-room-meta" class="muted"></p></div>
+                <div class="listen-room-actions"><button id="listen-room-close" class="secondary" type="button" hidden>방 종료</button><button id="listen-room-leave" class="secondary" type="button">나가기</button></div>
+            </div>
+            <div class="listen-room-body">
+                <section class="listen-room-main" aria-label="함께 듣는 곡">
+                    <div id="listen-room-stage" class="player-stage"></div>
+                    <button id="listen-room-join" class="primary listen-room-join" type="button">▶ 참여하고 듣기</button>
+                    <p id="listen-room-now" class="now-playing"></p>
+                    <div class="player-controls" id="listen-room-controls" role="group" aria-label="방장 재생 조작"><button id="listen-room-prev" class="secondary" type="button">← 이전</button><button id="listen-room-toggle" class="primary" type="button">▶ 재생</button><button id="listen-room-next" class="secondary" type="button">다음 →</button></div>
+                    <p id="listen-room-status" class="feedback" role="status" aria-live="polite"></p>
+                    <p class="muted playback-help">YouTube 공식 플레이어로 재생합니다. 음원은 서버에 저장되지 않으며, 영상의 저작권은 각 업로더에게 있습니다.</p>
+                </section>
+                <aside class="listen-room-side" aria-label="참여자와 다음 곡">
+                    <h3>참여자 <span id="listen-room-count" class="count-badge">0명</span></h3>
+                    <ul id="listen-room-people" class="listen-room-people"></ul>
+                    <h3>다음 곡</h3>
+                    <ol id="listen-room-queue" class="track-list listen-room-queue"></ol>
+                    <p class="muted listen-room-chat-hint">방 채팅은 라운지 채팅 영역의 <strong>함께 듣기</strong> 탭에서 할 수 있어요.</p>
+                </aside>
+            </div>
+        </section>
         <div class="lounge-grid">
             <div class="lounge-sidebar">
                 <aside class="panel listening-panel" aria-labelledby="listening-heading">
@@ -101,7 +124,7 @@
             <aside class="panel chat" aria-labelledby="chat-heading">
                 <div class="chat-room-tabs" role="tablist" aria-label="채팅 라운지 선택">
                     <button id="main-chat-tab" class="chat-room-tab" type="button" role="tab" aria-selected="true" aria-controls="main-chat-panel">메인 라운지</button>
-                    <button id="playlist-chat-tab" class="chat-room-tab" type="button" role="tab" aria-selected="false" aria-controls="playlist-chat-panel" tabindex="-1">개별 라운지</button>
+                    <button id="playlist-chat-tab" class="chat-room-tab" type="button" role="tab" aria-selected="false" aria-controls="playlist-chat-panel" tabindex="-1"><span id="playlist-chat-tab-label">함께 듣기</span><span id="playlist-chat-unread" class="chat-unread" hidden></span></button>
                 </div>
                 <div id="main-chat-panel" class="chat-room-panel" role="tabpanel" aria-labelledby="main-chat-tab">
                 <div class="chat-heading"><h2 id="chat-heading">라운지 채팅</h2><span id="connection-status" class="connection-status" role="status">연결 대기</span></div>
@@ -129,11 +152,15 @@
                 <p id="chat-feedback" class="feedback" role="status"></p>
                 </div>
                 <div id="playlist-chat-panel" class="chat-room-panel" role="tabpanel" aria-labelledby="playlist-chat-tab" hidden>
-                    <div class="chat-heading"><h2>플레이리스트 채팅</h2></div>
-                    <p class="chat-room-description">같은 플레이리스트를 듣는 사람들과 이야기를 나눠보세요.</p>
-                    <div class="chat-playlist-context"><span>NOW LISTENING</span><strong id="playlist-chat-title">플레이리스트를 선택해주세요</strong></div>
-                    <div class="playlist-chat-empty"><span aria-hidden="true">♫</span><p id="playlist-chat-description">플레이리스트를 선택해 채팅에 참여하세요.</p></div>
-                    <form id="playlist-chat-form" class="chat-composer"><input id="playlist-chat-input" type="text" maxlength="300" placeholder="함께 듣는 사람들에게 한마디…" aria-label="개별 라운지 메시지"><button type="submit" class="send" aria-label="개별 라운지 메시지 보내기">↑</button><button type="button" id="playlist-ai-btn" class="ai-btn" aria-label="AI 추천" aria-pressed="false" disabled>✨</button></form>
+                    <div class="chat-heading"><h2>함께 듣기 채팅</h2></div>
+                    <p class="chat-room-description">함께 듣기 방에서 같은 곡을 듣는 사람들과 이야기를 나눠보세요.</p>
+                    <div id="listen-chat-empty" class="playlist-chat-empty"><span aria-hidden="true">♫</span><p>함께 듣기 방에 들어가면<br>같이 듣는 사람들과 대화할 수 있어요.</p><button id="listen-chat-rooms" class="secondary" type="button">함께 듣기 방 보기</button></div>
+                    <div id="listen-chat-room" class="listen-chat-room" hidden>
+                        <div class="chat-playlist-context"><span>LISTENING TOGETHER</span><strong id="listen-chat-title"></strong></div>
+                        <div id="listen-room-messages" class="chat-messages listen-room-messages" role="log" aria-live="polite" aria-label="함께 듣기 방 채팅 메시지"></div>
+                    </div>
+                    <form id="listen-room-chat" class="chat-composer"><input id="listen-room-input" maxlength="300" required placeholder="방에 들어가면 채팅할 수 있어요 · ✨로 AI 추천" aria-label="함께 듣기 방 채팅 메시지"><button type="submit" class="send" aria-label="함께 듣기 방 채팅 보내기">↑</button><button type="button" id="playlist-ai-btn" class="ai-btn" aria-label="AI 추천" aria-pressed="false" disabled>✨</button></form>
+                    <p id="listen-chat-feedback" class="feedback" role="status"></p>
                 </div>
             </aside>
         </div>
@@ -150,31 +177,6 @@
 </form></dialog>
 <dialog id="share-dialog"><h2>내 플레이리스트 공유</h2><p class="muted">이 라운지에 공유할 목록을 선택하세요. 공유를 해제해도 내 계정에는 남습니다.</p><p id="share-feedback" class="feedback" role="status"></p><div id="share-list"></div><div class="dialog-actions"><a class="secondary" href="{{ url_for('mypage') }}">마이페이지에서 관리</a><button class="primary" id="share-close" type="button">완료</button></div></dialog>
 <dialog id="recommendation-detail" aria-labelledby="recommendation-detail-title"><div class="dialog-actions"><button type="button" class="secondary" id="recommendation-close">닫기</button></div><h2 id="recommendation-detail-title"></h2><p id="recommendation-detail-meta"></p><ol id="recommendation-detail-songs"></ol></dialog>
-<dialog id="listen-room-dialog" class="listen-room-dialog" aria-labelledby="listen-room-title">
-    <div class="listen-room-head">
-        <div><div class="eyebrow">LISTEN TOGETHER</div><h2 id="listen-room-title"></h2><p id="listen-room-meta" class="muted"></p></div>
-        <div class="listen-room-actions"><button id="listen-room-close" class="secondary" type="button" hidden>방 종료</button><button id="listen-room-leave" class="secondary" type="button">나가기</button></div>
-    </div>
-    <div class="listen-room-body">
-        <section class="listen-room-main" aria-label="함께 듣는 곡">
-            <div id="listen-room-stage" class="player-stage"></div>
-            <button id="listen-room-join" class="primary listen-room-join" type="button">▶ 참여하고 듣기</button>
-            <p id="listen-room-now" class="now-playing"></p>
-            <div class="player-controls" id="listen-room-controls" role="group" aria-label="방장 재생 조작"><button id="listen-room-prev" class="secondary" type="button">← 이전</button><button id="listen-room-toggle" class="primary" type="button">▶ 재생</button><button id="listen-room-next" class="secondary" type="button">다음 →</button></div>
-            <p id="listen-room-status" class="feedback" role="status" aria-live="polite"></p>
-            <h3>다음 곡</h3>
-            <ol id="listen-room-queue" class="track-list"></ol>
-            <p class="muted playback-help">YouTube 공식 플레이어로 재생합니다. 음원은 서버에 저장되지 않으며, 영상의 저작권은 각 업로더에게 있습니다.</p>
-        </section>
-        <aside class="listen-room-side" aria-label="참여자와 방 채팅">
-            <h3>참여자 <span id="listen-room-count" class="count-badge">0명</span></h3>
-            <ul id="listen-room-people" class="listen-room-people"></ul>
-            <h3>방 채팅</h3>
-            <div id="listen-room-messages" class="chat-messages listen-room-messages" role="log" aria-live="polite" aria-label="방 채팅 메시지"></div>
-            <form id="listen-room-chat" class="chat-composer"><input id="listen-room-input" maxlength="300" required placeholder="같이 듣는 사람들에게 한마디…" aria-label="방 채팅 메시지"><button type="submit" class="send" aria-label="방 채팅 보내기">↑</button></form>
-        </aside>
-    </div>
-</dialog>
 <footer>© MUSIC LOUNGE · Find your vibe, share your sound.</footer>
 </body>
 </html>

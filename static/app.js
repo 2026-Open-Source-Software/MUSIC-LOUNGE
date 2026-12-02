@@ -18,10 +18,10 @@ let aiBusy = false;
 let aiMode = false;
 let aiLastRequest = "";
 let aiSongs = [];
-// 메인·개별 라운지 입력창. AI 추천은 지금 보고 있는 탭의 입력창에서 요청합니다.
+// 메인 라운지·함께 듣기 탭 입력창. AI 추천은 지금 보고 있는 탭의 입력창에서 요청합니다.
 const COMPOSERS = {
     "main-chat-tab": { form: "chat-form", input: "chat-input", toggle: "ai-recommend-btn" },
-    "playlist-chat-tab": { form: "playlist-chat-form", input: "playlist-chat-input", toggle: "playlist-ai-btn" },
+    "playlist-chat-tab": { form: "listen-room-chat", input: "listen-room-input", toggle: "playlist-ai-btn" },
 };
 let activeChatTab = "main-chat-tab";
 let aiParts = null; // AI 모드가 켜진 입력창
@@ -66,8 +66,6 @@ function updateListeningPanel() {
     document.querySelector(".mini-record").classList.toggle("is-playing", playbackActive);
     updateListeningControls();
     renderAudience();
-    $("playlist-chat-title").textContent = listeningPlaylist?.title || "플레이리스트를 선택해주세요";
-    $("playlist-chat-description").textContent = listeningPlaylist ? "함께 음악을 듣는 사람들을 위한 채팅창입니다." : "플레이리스트를 선택해 채팅에 참여하세요.";
 }
 // Server presence gives each participant's playing playlist ids; show who plays the one open here.
 function renderAudience() {
@@ -117,7 +115,48 @@ function selectChatTab(id) {
         tab.tabIndex = active ? 0 : -1;
         $(tab.getAttribute("aria-controls")).hidden = !active;
     });
+    if (id === "playlist-chat-tab") setListenUnread(0);
 }
+// "함께 듣기" 탭: 함께 듣기 방에 들어가 있는 동안 그 방의 채팅을 보여줘요.
+let listenUnread = 0;
+function setListenUnread(count) {
+    listenUnread = count;
+    const badge = $("playlist-chat-unread");
+    badge.hidden = count === 0;
+    badge.textContent = count > 99 ? "99+" : String(count);
+    $("playlist-chat-tab").setAttribute("aria-label", count ? `함께 듣기, 새 메시지 ${count}개` : "함께 듣기");
+}
+// AI 모드 중에는 입력칸 안내 문구가 AI용이라, 원래 문구는 AI 모드가 끝날 때 되돌릴 값으로 바꿔 둬요.
+function setListenPlaceholder(text) {
+    const input = $("listen-room-input");
+    if (aiParts?.input === input) input.dataset.placeholder = text;
+    else input.placeholder = text;
+}
+const listenChat = {
+    inRoom: false,
+    open(title) {
+        setListenPlaceholder("같이 듣는 사람들에게 한마디…");
+        $("listen-chat-feedback").textContent = "";
+        $("listen-chat-title").textContent = title;
+        $("listen-chat-empty").hidden = true;
+        $("listen-chat-room").hidden = false;
+        $("playlist-chat-tab").classList.add("is-live");
+        if (!this.inRoom) { this.inRoom = true; setListenUnread(0); selectChatTab("playlist-chat-tab"); }
+    },
+    close() {
+        this.inRoom = false;
+        setListenPlaceholder("방에 들어가면 채팅할 수 있어요 · ✨로 AI 추천");
+        $("listen-chat-room").hidden = true;
+        $("listen-chat-empty").hidden = false;
+        $("playlist-chat-tab").classList.remove("is-live");
+        setListenUnread(0);
+        selectChatTab("main-chat-tab");
+    },
+    notify() {
+        if ($("playlist-chat-tab").getAttribute("aria-selected") !== "true") setListenUnread(listenUnread + 1);
+    },
+};
+$("listen-chat-rooms").addEventListener("click", () => document.querySelector(".listen-rooms").scrollIntoView({ behavior: "smooth", block: "center" }));
 const chatTabs = [$("main-chat-tab"), $("playlist-chat-tab")];
 chatTabs.forEach((tab, index) => {
     tab.addEventListener("click", () => selectChatTab(tab.id));
@@ -169,6 +208,7 @@ const connection = new RoomConnection((kind, data) => {
 const listenRooms = new ListenRooms({
     getPlaylist: () => listeningPlaylist && listeningPlaylist.id === selectedPlaylist ? listeningPlaylist : null,
     pauseLounge: () => $("player").player?.pause(),
+    chat: listenChat,
 });
 
 async function loadRooms() {
@@ -390,10 +430,22 @@ $("chat-form").addEventListener("submit", async (event) => {
     } catch (error) { $("chat-feedback").textContent = error.message; }
     finally { button.disabled = !connected; }
 });
-$("playlist-chat-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (aiMode && aiParts?.form === event.currentTarget) { await requestAiRecommendation(aiParts.input.value.trim().slice(0, AI_MAX_REQUEST)); return; }
-    // 개별 라운지 메시지 전송은 함께 듣기(/api/playlist-rooms) 연동 때 연결합니다.
+// 함께 듣기 탭 입력창: AI 모드면 AI 추천, 방 안이면 방 채팅(listen-room.js가 보냄), 방 밖이면 안내만 해요.
+// 이 처리기가 방 채팅 처리기보다 먼저 등록되므로, AI 요청일 때는 방 채팅으로 보내지 않도록 막아요.
+$("listen-room-chat").addEventListener("submit", async (event) => {
+    if (aiMode && aiParts?.form === event.currentTarget) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        $("listen-chat-feedback").textContent = "";
+        await requestAiRecommendation(aiParts.input.value.trim().slice(0, AI_MAX_REQUEST));
+        return;
+    }
+    if (!listenChat.inRoom) {
+        event.preventDefault();
+        $("listen-chat-feedback").textContent = "함께 듣기 방에 들어가면 채팅할 수 있어요. ✨ 버튼으로 AI 추천은 바로 받을 수 있어요.";
+        return;
+    }
+    $("listen-chat-feedback").textContent = "";
 });
 // ---- AI recommendation: button -> the chat input becomes a request box -> Enter ----
 function closeAiResult() {
@@ -516,7 +568,7 @@ function peekAiTip(on) {
     button.addEventListener("focus", () => peekAiTip(true));
     button.addEventListener("blur", () => peekAiTip(false));
 });
-[$("chat-input"), $("playlist-chat-input")].forEach((input) => input.addEventListener("keydown", (event) => {
+[$("chat-input"), $("listen-room-input")].forEach((input) => input.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && aiMode && !aiBusy) { event.preventDefault(); setAiMode(false); }
 }));
 $("ai-result-close").addEventListener("click", closeAiResult);

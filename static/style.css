@@ -285,13 +285,24 @@ dialog { width: min(560px, 94vw); }
 .listen-room-list { list-style: none; padding: 0; margin: 12px 0 0; }
 .listen-room-item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .listen-room-item .item-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-dialog.listen-room-dialog { width: min(1040px, 96vw); max-height: 94vh; overflow-y: auto; }
+/* 방에 들어가면 라운지 위쪽에 열리는 패널 (모달이 아니라서 라운지는 계속 쓸 수 있어요) */
+.listen-room-panel { margin-bottom: 24px; padding: 24px 28px; scroll-margin-top: 20px; }
+.listen-room-panel[hidden] { display: none; }
+.listen-room-panel .player-stage { max-width: 720px; }
+.listen-room-queue { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.listen-room-chat-hint { margin-top: 14px; font-size: 12px; }
 .listen-room-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .listen-room-actions { display: flex; gap: 8px; }
 .listen-room-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 16px; }
 .listen-room-join { margin: 4px 0 8px; }
 .listen-room-people { list-style: none; padding: 0; margin: 0 0 16px; font-size: 14px; display: grid; gap: 6px; }
-.listen-room-messages { height: 300px; }
+/* "함께 듣기" 탭 */
+.chat-unread { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: #e0a6a1; color: #1b1f1b; font-size: 10px; font-weight: 800; vertical-align: 1px; }
+.chat-unread[hidden] { display: none; }
+.chat-room-tab.is-live > span:first-child::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #9fd28a; box-shadow: 0 0 0 3px #9fd28a33; vertical-align: 1px; }
+.listen-chat-room { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.listen-chat-room[hidden], .playlist-chat-empty[hidden] { display: none; }
+.listen-chat-room .listen-room-messages { flex: 1; height: auto; min-height: 260px; }
 .listen-room-messages .message strong { margin-right: 8px; }
 .player-controls button:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 820px) { .listen-room-body { grid-template-columns: 1fr; } }

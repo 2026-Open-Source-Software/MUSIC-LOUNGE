@@ -19,11 +19,13 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n
 const parseTime = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? t : Date.now(); };
 const formatTime = (sec) => { const s = Math.max(0, Math.floor(sec || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
-/** 라운지 화면의 방 목록과 방 만들기. */
+/** 라운지 화면의 방 목록과 방 만들기.
+ *  chat: 라운지 채팅 영역의 "함께 듣기" 탭을 다루는 함수들 { open(title), close(), notify() } */
 export class ListenRooms {
-    constructor({ getPlaylist, pauseLounge }) {
+    constructor({ getPlaylist, pauseLounge, chat }) {
         this.getPlaylist = getPlaylist;
         this.pauseLounge = pauseLounge;
+        this.chat = chat;
         this.lounge = null;
         this.session = null;
         this.version = 0;
@@ -85,14 +87,16 @@ export class ListenRooms {
     enter(roomId) {
         this.session?.leave();
         this.pauseLounge();
-        this.session = new ListenSession(roomId, () => { this.session = null; this.refresh(); });
+        this.session = new ListenSession(roomId, this.chat, () => { this.session = null; this.refresh(); });
     }
 }
 
-/** 방 하나에 들어가 있는 동안의 상태. */
+/** 방 하나에 들어가 있는 동안의 상태.
+ *  방 화면은 라운지 위쪽 패널에 열리고(라운지는 계속 쓸 수 있어요), 방 채팅은 "함께 듣기" 탭에 보여요. */
 class ListenSession {
-    constructor(roomId, onExit) {
+    constructor(roomId, chat, onExit) {
         this.roomId = roomId;
+        this.chat = chat;
         this.onExit = onExit;
         this.isHost = false;
         this.playback = null;
@@ -104,14 +108,16 @@ class ListenSession {
         this.retry = 0;
         this.closed = false;
         this.messageIds = new Set();
-        this.dialog = $("listen-room-dialog");
+        this.panel = $("listen-room-panel");
         this.player = new YoutubePlayer($("listen-room-stage"));
         this.player.addEventListener("state", (event) => this.onPlayerState(event.detail.state));
         this.player.addEventListener("error", (event) => this.onPlayerError(event.detail));
         this.player.ready.catch((error) => this.status(error.message));
         this.bindUi();
         this.resetUi();
-        this.dialog.showModal();
+        this.panel.hidden = false;
+        this.panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        this.chat.open("방에 들어가는 중…");
         this.connect();
         this.timer = setInterval(() => this.checkDrift(), DRIFT_CHECK_MS);
     }
@@ -127,7 +133,6 @@ class ListenSession {
             on("listen-room-next", "click", () => this.control("next_track")),
             on("listen-room-toggle", "click", () => this.togglePlay()),
             on("listen-room-chat", "submit", (event) => this.sendMessage(event)),
-            on("listen-room-dialog", "cancel", (event) => { event.preventDefault(); this.leave(); }),
         ];
     }
     resetUi() {
@@ -167,7 +172,7 @@ class ListenSession {
             return el("li", "", `${person.nickname}${host ? " 👑 방장" : ""}${person.member_id === this.self ? " (나)" : ""}`);
         }));
     }
-    appendMessage(message) {
+    appendMessage(message, notify = false) {
         if (this.messageIds.has(message.id)) return;
         this.messageIds.add(message.id);
         const box = $("listen-room-messages");
@@ -175,6 +180,7 @@ class ListenSession {
         row.append(el("strong", "", message.user), el("span", "", message.text));
         box.append(row);
         box.scrollTop = box.scrollHeight;
+        if (notify && message.member_id !== this.self) this.chat.notify();
     }
 
     // ---- 실시간 연결 ---------------------------------------------------------------------------
@@ -187,7 +193,7 @@ class ListenSession {
         const handle = (kind, fn) => source.addEventListener(kind, (event) => { if (source === this.source) fn(JSON.parse(event.data)); });
         handle("room_snapshot", (data) => this.onSnapshot(data));
         handle("room_sync", (data) => this.onSync(data));
-        handle("room_message", (data) => this.appendMessage(data));
+        handle("room_message", (data) => this.appendMessage(data, true));
         handle("room_presence", (data) => this.renderPeople(data.participants));
         handle("room_closed", () => this.finish("방장이 방을 종료했어요."));
         source.onerror = () => {
@@ -221,6 +227,7 @@ class ListenSession {
         this.self = data.self;
         this.hostMember = data.host?.member_id;
         $("listen-room-title").textContent = data.title;
+        this.chat.open(data.title);
         $("listen-room-meta").textContent = `${data.playlist_title} · 방장 ${data.host?.nickname || ""}${this.isHost ? " (나)" : ""}`;
         $("listen-room-close").hidden = !this.isHost;
         $("listen-room-messages").replaceChildren();
@@ -350,7 +357,8 @@ class ListenSession {
         this.source = null;
         this.listeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));
         this.player.destroy();
-        if (this.dialog.open) this.dialog.close();
+        this.panel.hidden = true;
+        this.chat.close();
         this.onExit();
     }
 }
