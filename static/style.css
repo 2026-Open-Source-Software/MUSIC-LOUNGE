@@ -289,7 +289,8 @@ dialog { width: min(560px, 94vw); }
 dialog.listen-room-dialog[open] { width: min(1040px, 96vw); height: 94vh; max-height: 94vh; display: flex; flex-direction: column; overflow-y: auto; }
 .listen-room-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .listen-room-actions { display: flex; gap: 8px; }
-.listen-room-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 16px; flex: 1; min-height: 0; }
+.listen-room-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 16px; }
+.listen-room-dialog .listen-room-body { flex: 1; min-height: 0; }
 .listen-room-main, .listen-room-side { display: flex; flex-direction: column; min-height: 0; }
 .listen-room-main .player-stage { margin: 0 0 8px; }
 .listen-room-main .yt-frame { max-width: min(640px, calc(26vh * 16 / 9)); min-height: 0; }
