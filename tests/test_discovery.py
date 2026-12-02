@@ -1,12 +1,12 @@
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
-_tmp = tempfile.TemporaryDirectory()
-os.environ['MUSIC_LOUNGE_DB'] = str(Path(_tmp.name) / 'test.sqlite3')
-os.environ.pop('DB_PATH', None)
+from dotenv import load_dotenv
+
+load_dotenv(override=False)
+os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import app as web  # noqa: E402
@@ -17,8 +17,7 @@ A, B, C, D = 'aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc', 'ddddddddddd'
 
 
 def setUpModule():
-    # 여러 테스트 파일을 함께 실행해도 이 파일 전용 DB를 쓰도록 다시 지정합니다.
-    os.environ['MUSIC_LOUNGE_DB'] = str(Path(_tmp.name) / 'test.sqlite3')
+    os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
     init_db()
 
 
@@ -36,16 +35,30 @@ class DiscoveryTest(unittest.TestCase):
             db.execute('DELETE FROM playlists')
             db.execute('DELETE FROM users')
             for user_id, nickname in (('alice', '앨리스'), ('bob', '밥')):
-                db.execute('INSERT INTO users (user_id, nickname, password_hash) VALUES (?, ?, ?)',
-                           (user_id, nickname, 'x'))
+                db.execute(
+                    'INSERT INTO users (user_id, nickname, password_hash) VALUES (%s, %s, %s)',
+                    (user_id, nickname, 'x'),
+                )
         # 공유된 목록, 공유하지 않은 목록 모두 포함되어야 함
-        cls.shared = library.create_playlist('alice', '앨리스', {
-            'title': '공유 목록', 'room': 'ballad',
-            'songs': [song(A, '밤편지', 'IU'), song(B, '너의 모든 순간', '성시경'), song(C, 'Hype Boy', 'NewJeans')]},
-            shared_room='ballad')
-        cls.private = library.create_playlist('bob', '밥', {
-            'title': '비공개 목록', 'room': 'indie',
-            'songs': [song(A, '밤편지', 'IU'), song(B, '너의 모든 순간'), song(D, '밤편지 (Live)', 'IU')]})
+        cls.shared = library.create_playlist(
+            'alice',
+            '앨리스',
+            {
+                'title': '공유 목록',
+                'room': 'ballad',
+                'songs': [song(A, '밤편지', 'IU'), song(B, '너의 모든 순간', '성시경'), song(C, 'Hype Boy', 'NewJeans')],
+            },
+            shared_room='ballad',
+        )
+        cls.private = library.create_playlist(
+            'bob',
+            '밥',
+            {
+                'title': '비공개 목록',
+                'room': 'indie',
+                'songs': [song(A, '밤편지', 'IU'), song(B, '너의 모든 순간'), song(D, '밤편지 (Live)', 'IU')],
+            },
+        )
         cls.client = web.app.test_client()
 
     def test_search_songs_from_db_without_login(self):
@@ -88,7 +101,7 @@ class DiscoveryTest(unittest.TestCase):
 
     def login(self, client, user_id):
         with connect_db() as db:
-            row = db.execute('SELECT id, nickname FROM users WHERE user_id = ?', (user_id,)).fetchone()
+            row = db.execute('SELECT id, nickname FROM users WHERE user_id = %s', (user_id,)).fetchone()
         with client.session_transaction() as sess:
             sess.update(user_pk=row['id'], user_id=user_id, nickname=row['nickname'])
         return row['id']
@@ -98,11 +111,11 @@ class DiscoveryTest(unittest.TestCase):
 
     def delete_playlist(self, playlist_id):
         with connect_db() as db:
-            db.execute('DELETE FROM playlists WHERE id = ?', (playlist_id,))
+            db.execute('DELETE FROM playlists WHERE id = %s', (playlist_id,))
 
     def reset_likes(self, playlist_id):
         with connect_db() as db:
-            db.execute('UPDATE playlists SET likes = 0 WHERE id = ?', (playlist_id,))
+            db.execute('UPDATE playlists SET likes = 0 WHERE id = %s', (playlist_id,))
 
     def test_collect_requires_login(self):
         self.assertEqual(self.collect(web.app.test_client(), self.private['id']).status_code, 401)
@@ -126,7 +139,7 @@ class DiscoveryTest(unittest.TestCase):
         mine = {p['id']: p for p in library.own_playlists(alice_pk)}
         self.assertEqual(mine[copied['id']]['collected_from']['nickname'], '밥')
         with connect_db() as db:  # 원본 좋아요 수는 최신 값으로 표시
-            db.execute('UPDATE playlists SET likes = 7 WHERE id = ?', (self.private['id'],))
+            db.execute('UPDATE playlists SET likes = 7 WHERE id = %s', (self.private['id'],))
         self.addCleanup(self.reset_likes, self.private['id'])
         self.assertEqual(next(p for p in library.own_playlists(alice_pk) if p['id'] == copied['id'])['collected_from']['likes'], 7)
         self.assertIsNone(mine[self.shared['id']]['collected_from'])
@@ -150,8 +163,10 @@ class DiscoveryTest(unittest.TestCase):
         self.addCleanup(self.delete_playlist, copied['id'])
         url = f'/api/me/playlists/{copied["id"]}'
         songs = [s['url'] for s in copied['songs']]
-        for data in ({'title': '새 이름', 'room': 'indie', 'songs': songs},
-                     {'title': '비공개 목록', 'room': 'ballad', 'songs': songs[:2]}):
+        for data in (
+            {'title': '새 이름', 'room': 'indie', 'songs': songs},
+            {'title': '비공개 목록', 'room': 'ballad', 'songs': songs[:2]},
+        ):
             res = client.patch(url, json=data)
             self.assertEqual(res.status_code, 400)
             self.assertIn('수정할 수 없어요', res.get_json()['error'])

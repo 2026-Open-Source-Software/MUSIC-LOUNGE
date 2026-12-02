@@ -1,16 +1,15 @@
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import requests
 
-_tmp = tempfile.mkdtemp()
-os.environ['MUSIC_LOUNGE_DB'] = str(Path(_tmp) / 'test.sqlite3')
-os.environ.pop('DB_PATH', None)
+from dotenv import load_dotenv
+
+load_dotenv(override=False)
+os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import app as lounge  # noqa: E402
@@ -22,12 +21,8 @@ A, B, C = 'aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc'
 
 
 def setUpModule():
-    os.environ['MUSIC_LOUNGE_DB'] = str(Path(_tmp) / 'test.sqlite3')
+    os.environ['DB_NAME'] = os.environ.get('TEST_DB_NAME', 'music_lounge_test')
     init_db()
-
-
-def tearDownModule():
-    shutil.rmtree(_tmp, ignore_errors=True)
 
 
 def oembed(status=200, title='IU - Lilac', author='이지금 [IU Official]'):
@@ -40,12 +35,21 @@ class NormalizeTests(unittest.TestCase):
     def test_accepts_video_and_playlist_links(self):
         self.assertEqual(yt.normalize_url(f'https://youtu.be/{A}'), f'https://www.youtube.com/watch?v={A}')
         self.assertEqual(yt.normalize_url(f'https://music.youtube.com/watch?v={A}'), f'https://www.youtube.com/watch?v={A}')
-        self.assertEqual(yt.normalize_url('https://www.youtube.com/playlist?list=PL1234567890'),
-                         'https://www.youtube.com/playlist?list=PL1234567890')
+        self.assertEqual(
+            yt.normalize_url('https://www.youtube.com/playlist?list=PL1234567890'),
+            'https://www.youtube.com/playlist?list=PL1234567890',
+        )
 
     def test_rejects_other_hosts_and_schemes(self):
-        for url in ('http://www.youtube.com/watch?v=' + A, 'https://evil.com/watch?v=' + A,
-                    'https://user:pw@youtube.com/watch?v=' + A, 'https://youtube.com/watch?v=short', '', None, 'x' * 3000):
+        for url in (
+            'http://www.youtube.com/watch?v=' + A,
+            'https://evil.com/watch?v=' + A,
+            'https://user:pw@youtube.com/watch?v=' + A,
+            'https://youtube.com/watch?v=short',
+            '',
+            None,
+            'x' * 3000,
+        ):
             with self.assertRaises(library.ValidationError, msg=url):
                 yt.normalize_url(url)
 
@@ -59,8 +63,10 @@ class OEmbedTests(unittest.TestCase):
             data = yt.extract(f'https://youtu.be/{A}')
         self.assertEqual(get.call_args.args[0], 'https://www.youtube.com/oembed')
         self.assertEqual(get.call_args.kwargs['params']['url'], f'https://www.youtube.com/watch?v={A}')
-        self.assertEqual(data['tracks'], [{'video_id': A, 'url': f'https://www.youtube.com/watch?v={A}',
-                                           'title': 'IU - Lilac', 'artist': '이지금 [IU Official]', 'duration': 0}])
+        self.assertEqual(
+            data['tracks'],
+            [{'video_id': A, 'url': f'https://www.youtube.com/watch?v={A}', 'title': 'IU - Lilac', 'artist': '이지금 [IU Official]', 'duration': 0}],
+        )
 
     def test_private_or_embed_disabled_video_is_refused(self):
         for status in (400, 401, 403, 404):
@@ -137,8 +143,11 @@ class ImportRouteTests(unittest.TestCase):
         yt.clear_cache()
         with connect_db() as db:
             row = db.execute("SELECT id FROM users WHERE user_id = 'importer'").fetchone()
-            pk = row['id'] if row else db.execute(
-                "INSERT INTO users (user_id, password_hash, nickname) VALUES ('importer', 'x', 'importer')").lastrowid
+            pk = (
+                row['id']
+                if row
+                else db.execute("INSERT INTO users (user_id, password_hash, nickname) VALUES ('importer', 'x', 'importer')").lastrowid
+            )
         self.client = lounge.app.test_client()
         with self.client.session_transaction() as s:
             s.update(user_pk=pk, user_id='importer', nickname='importer', session_id='s' * 24)

@@ -341,7 +341,7 @@ def load_library(user_pk):
             '''
             SELECT p.id, p.owner_id, p.songs, p.likes, (pl.user_id IS NOT NULL) AS liked
             FROM playlists p
-            LEFT JOIN playlist_likes pl ON pl.playlist_id = p.id AND pl.user_id = ?
+            LEFT JOIN playlist_likes pl ON pl.playlist_id = p.id AND pl.user_id = %s
             ''',
             (user_pk,),
         ).fetchall()
