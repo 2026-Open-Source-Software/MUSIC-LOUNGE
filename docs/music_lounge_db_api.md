@@ -1,26 +1,31 @@
 # 🎵 MUSIC LOUNGE 데이터베이스(DB) 및 API 통합 명세서
 
-본 문서는 **취향 기반 음악 라운지(MUSIC LOUNGE)** 프로젝트의 최신 백엔드(Flask + SQLite, YouTube 공식 oEmbed·IFrame Player API) 구현 기준 데이터베이스 스키마와 REST API / SSE 실시간 이벤트 명세를 정리한 통합 문서입니다.
+본 문서는 **취향 기반 음악 라운지(MUSIC LOUNGE)** 프로젝트의 최신 백엔드(Flask + MySQL 8.0, YouTube 공식 oEmbed·IFrame Player API) 구현 기준 데이터베이스 스키마와 REST API / SSE 실시간 이벤트 명세를 정리한 통합 문서입니다.
 
 ---
 
 ## Part 1. 데이터베이스(DB) 명세서
 
 ### 1.1 DB 설계 개요
-* **DBMS**: SQLite (`PRAGMA foreign_keys = ON` 활성화)
+* **DBMS**: MySQL 8.0 (InnoDB, 문자셋 `utf8mb4`, 콜레이션 `utf8mb4_unicode_ci`)
+* **스키마 원본**: [`db/init.sql`](../db/init.sql). Docker Compose의 `db` 컨테이너가 볼륨이 비어 있는 첫 실행 때 자동 적용합니다. 앱(`storage.py`)은 테이블을 만들지 않고 시작 시 필수 테이블 7개의 존재만 확인합니다.
+* **접속 방식**: PyMySQL + DBUtils `PooledDB` 커넥션 풀. 요청 단위로 연결을 빌려 성공 시 `COMMIT`, 예외 시 `ROLLBACK` 후 풀에 반납합니다. SQL 파라미터 자리표시자는 `%s`입니다.
 * **설계 핵심 방향**:
   1. 불필요한 세션(`sessions`) 및 개별 트랙(`tracks`, `playlist_tracks`) 테이블을 제거하고 핵심 테이블 중심으로 경량화했습니다.
   2. 유튜브 곡 정보(제목·채널명)는 공식 oEmbed로 조회한 후 `playlists` 테이블 내부에 JSON(`songs`) 형태로 직렬화하여 관리합니다.
-  3. 좋아요 증감(`likes`)과 플레이리스트 수정 시각(`updated_at`)은 **SQLite Trigger**를 통해 DB 레벨에서 자동 갱신됩니다.
+  3. 좋아요 증감(`likes`)과 플레이리스트 수정 시각(`updated_at`)은 **MySQL Trigger**를 통해 DB 레벨에서 자동 갱신됩니다.
+  4. 외래키(`FOREIGN KEY ... ON DELETE CASCADE`)로 회원·플레이리스트 삭제 시 연관 데이터를 함께 정리합니다.
 
 ### 1.2 전체 테이블 요약
 | 번호 | 테이블명 | 한글명 | 주요 역할 |
 | :---: | :--- | :--- | :--- |
 | **1** | `users` | 회원 정보 | 사용자 계정, 프로필(닉네임, 취향 태그, 이미지), 권한 및 상태 관리 |
-| **2** | `lounges` | 장르별 라운지 | 음악 장르별(발라드, 힙합, R&B, 인디, 댄스 등) 라운지 공간 정보 관리 |
+| **2** | `lounges` | 장르별 라운지 | 음악 장르별(발라드, R&B, 힙합, 인디) 라운지 공간 정보 관리 |
 | **3** | `playlists` | 플레이리스트 | 사용자가 생성한 플레이리스트 제목, 수록곡·공유방 JSON(또는 유튜브 URL), 좋아요 수 관리 |
 | **4** | `playlist_likes` | 플레이리스트 좋아요 매핑 | 회원별 플레이리스트 좋아요 이력 관리 및 중복 좋아요 방지 |
 | **5** | `messages` | 실시간 채팅 내역 | 각 장르 라운지별 최근 채팅 메시지 보관 (방당 최신 100건 유지) |
+| **6** | `playlist_rooms` | 함께 듣기 방 | 방 메타데이터와 재생 동기화 상태 ([함께 듣기 방 명세](room_system_명세서_참고용.md) 참고) |
+| **7** | `room_messages` | 방 전용 채팅 | 함께 듣기 방 내부 채팅 ([함께 듣기 방 명세](room_system_명세서_참고용.md) 참고) |
 
 ---
 
@@ -31,42 +36,42 @@
 
 | 컬럼명 | 데이터 타입 | 제약 조건 | 기본값 | 설명 및 역할 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`id`** | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | 자동 증가 | 내부 외래키(FK) 참조용 회원 고유 번호 (`session['user_pk']`) |
-| **`user_id`** *(또는 `login_id`)* | `TEXT` | `NOT NULL UNIQUE` | - | 로그인 아이디 또는 이메일 (중복 불가, 고유 인덱스 자동 생성) |
-| **`password_hash`** | `TEXT` | `NOT NULL` | - | 단방향 암호화된 비밀번호 해시값 (Werkzeug / BCrypt) |
-| **`nickname`** | `TEXT` | `NOT NULL` | - | 라운지 및 플레이리스트에 표시될 사용자 닉네임 (2~20자) |
-| **`tag`** | `TEXT` | `NULL` | `NULL` | 사용자 대표 음악 취향 태그 (예: `#힙합`, `#알앤비`) |
-| **`profile_image`** | `TEXT` | `NULL` | `NULL` | 프로필 이미지 URL 또는 경로 |
-| **`role`** | `TEXT` | `NOT NULL CHECK(role IN ('USER', 'ADMIN'))` | `'USER'` | 사용자 권한 등급 (`USER`: 일반 회원, `ADMIN`: 관리자) |
-| **`status`** | `TEXT` | `NOT NULL CHECK(status IN ('ACTIVE', 'LOCKED', 'DELETED'))` | `'ACTIVE'` | 계정 상태 (`ACTIVE`: 정상, `LOCKED`: 정지, `DELETED`: 탈퇴) |
+| **`id`** | `INT` | `PRIMARY KEY AUTO_INCREMENT` | 자동 증가 | 내부 외래키(FK) 참조용 회원 고유 번호 (`session['user_pk']`) |
+| **`user_id`** | `VARCHAR(64)` | `NOT NULL UNIQUE` | - | 로그인 아이디 (영문·숫자·밑줄 4~20자, 중복 불가) |
+| **`password_hash`** | `VARCHAR(255)` | `NOT NULL` | - | Werkzeug로 단방향 해시한 비밀번호 |
+| **`nickname`** | `VARCHAR(64)` | `NOT NULL` | - | 라운지 및 플레이리스트에 표시될 사용자 닉네임 (2~20자) |
+| **`tag`** | `VARCHAR(100)` | `NULL` | `NULL` | 사용자 대표 음악 취향 태그 (예: `#힙합`, `#알앤비`) |
+| **`profile_image`** | `VARCHAR(500)` | `NULL` | `NULL` | 프로필 이미지 URL 또는 경로 |
+| **`role`** | `VARCHAR(16)` | `NOT NULL`, `CHECK (role IN ('USER', 'ADMIN'))` | `'USER'` | 사용자 권한 등급 (`USER`: 일반 회원, `ADMIN`: 관리자) |
+| **`status`** | `VARCHAR(16)` | `NOT NULL`, `CHECK (status IN ('ACTIVE', 'LOCKED', 'DELETED'))` | `'ACTIVE'` | 계정 상태 (`ACTIVE`: 정상, `LOCKED`: 정지, `DELETED`: 탈퇴) |
 
 ---
 
 #### 2) `lounges` (장르별 라운지 테이블)
-음악 장르별로 구분된 라운지 공간의 정보를 관리합니다.
+음악 장르별로 구분된 라운지 공간의 정보를 관리합니다. `db/init.sql`이 기본 라운지 4개(`ballad`, `rnb`, `hiphop`, `indie`)를 `INSERT IGNORE`로 넣습니다.
 
 | 컬럼명 | 데이터 타입 | 제약 조건 | 기본값 | 설명 및 역할 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`id`** | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | 자동 증가 | 라운지 고유 번호 |
-| **`room`** *(또는 `genre`)* | `TEXT` | `NOT NULL UNIQUE` | - | 장르 라운지 식별 코드 (예: `ballad`, `rnb`, `hiphop`, `indie`, `dance`) |
-| **`name`** | `TEXT` | `NOT NULL` | - | 라운지 표시 이름 (예: `발라드`, `R&B`, `힙합`, `인디`, `댄스`) |
-| **`description`** | `TEXT` | `NULL` | `NULL` | 라운지 설명 및 소개글 (이모지 포함 가능) |
-| **`thumbnail_image`** | `TEXT` | `NULL` | `NULL` | 라운지 대표 썸네일 이미지 URL |
+| **`id`** | `INT` | `PRIMARY KEY AUTO_INCREMENT` | 자동 증가 | 라운지 고유 번호 |
+| **`room`** | `VARCHAR(64)` | `NOT NULL UNIQUE` | - | 장르 라운지 식별 코드 (예: `ballad`, `rnb`, `hiphop`, `indie`) |
+| **`name`** | `VARCHAR(100)` | `NOT NULL` | - | 라운지 표시 이름 (예: `발라드`, `R&B`, `힙합`, `인디`) |
+| **`description`** | `VARCHAR(500)` | `NULL` | `NULL` | 라운지 설명 및 소개글 (이모지 포함 가능) |
+| **`thumbnail_image`** | `VARCHAR(500)` | `NULL` | `NULL` | 라운지 대표 썸네일 이미지 URL |
 
 ---
 
 #### 3) `playlists` (플레이리스트 테이블)
-사용자가 생성하고 관리하는 플레이리스트의 기본 정보, 수록곡(또는 유튜브 URL), 좋아요 수를 관리합니다.
+사용자가 생성하고 관리하는 플레이리스트의 기본 정보, 수록곡(또는 유튜브 URL), 좋아요 수를 관리합니다. `sample_data.py`의 샘플 목록 ID(1~8)와 겹치지 않도록 `AUTO_INCREMENT=9`부터 시작합니다.
 
 | 컬럼명 | 데이터 타입 | 제약 조건 | 기본값 | 설명 및 역할 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`id`** | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | 자동 증가 | 플레이리스트 고유 번호 |
-| **`owner_id`** *(또는 `user_id`)* | `INTEGER` | `NOT NULL`, `FK -> users(id) ON DELETE CASCADE` | - | 생성한 회원 고유 번호 (회원 탈퇴 시 연쇄 삭제) |
-| **`title`** | `TEXT` | `NOT NULL` | - | 플레이리스트 제목 (1~60자, 예: `Good Vibes Only`) |
-| **`songs`** *(또는 `youtubeURL`)* | `TEXT` | `NOT NULL` | - | 유튜브 플레이리스트 URL 또는 추출된 수록곡 배열·공유 라운지(`room`, `shared_rooms`) JSON 문자열 |
-| **`likes`** *(또는 `like_count`)* | `INTEGER` | `NOT NULL CHECK(likes >= 0)` | `0` | 좋아요 수 캐시 (랭킹 산정용, 음수 방지, 트리거로 자동 증감) |
+| **`id`** | `INT` | `PRIMARY KEY AUTO_INCREMENT` | 9부터 자동 증가 | 플레이리스트 고유 번호 |
+| **`owner_id`** | `INT` | `NOT NULL`, `FK -> users(id) ON DELETE CASCADE` | - | 생성한 회원 고유 번호 (회원 탈퇴 시 연쇄 삭제) |
+| **`title`** | `VARCHAR(120)` | `NOT NULL` | - | 플레이리스트 제목 (1~60자, 예: `Good Vibes Only`) |
+| **`songs`** | `MEDIUMTEXT` | `NOT NULL` | - | 유튜브 플레이리스트 URL 또는 추출된 수록곡 배열·공유 라운지(`room`, `shared_rooms`) JSON 문자열 |
+| **`likes`** | `INT` | `NOT NULL`, `CHECK (likes >= 0)` | `0` | 좋아요 수 캐시 (랭킹 산정용, 음수 방지, 트리거로 자동 증감) |
 | **`created_at`** | `DATETIME` | `NOT NULL` | `CURRENT_TIMESTAMP` | 플레이리스트 최초 생성 일시 |
-| **`updated_at`** | `DATETIME` | `NOT NULL` | `CURRENT_TIMESTAMP` | 플레이리스트 최종 수정 일시 (정보 수정 시 트리거로 자동 갱신) |
+| **`updated_at`** | `DATETIME` | `NOT NULL` | `CURRENT_TIMESTAMP` | 플레이리스트 최종 수정 일시 (제목·수록곡 수정 시 트리거로 자동 갱신) |
 
 > **💡 `playlists.songs` 내부 JSON 구조 상세**
 > ```json
@@ -84,6 +89,7 @@
 >   ]
 > }
 > ```
+> 수집한 플레이리스트는 원본 정보를 담은 `collected_from` 키가 추가됩니다.
 
 ---
 
@@ -92,8 +98,8 @@
 
 | 컬럼명 | 데이터 타입 | 제약 조건 | 기본값 | 설명 및 역할 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`user_id`** | `INTEGER` | `PK`, `NOT NULL`, `FK -> users(id) ON DELETE CASCADE` | - | 좋아요를 누른 회원 고유 번호 (`users.id`, 탈퇴 시 연쇄 삭제) |
-| **`playlist_id`** | `INTEGER` | `PK`, `NOT NULL`, `FK -> playlists(id) ON DELETE CASCADE` | - | 좋아요 대상 플레이리스트 번호 (`playlists.id`, 삭제 시 연쇄 삭제) |
+| **`user_id`** | `INT` | `PK`, `NOT NULL`, `FK -> users(id) ON DELETE CASCADE` | - | 좋아요를 누른 회원 고유 번호 (`users.id`, 탈퇴 시 연쇄 삭제) |
+| **`playlist_id`** | `INT` | `PK`, `NOT NULL`, `FK -> playlists(id) ON DELETE CASCADE` | - | 좋아요 대상 플레이리스트 번호 (`playlists.id`, 삭제 시 연쇄 삭제) |
 | **`created_at`** | `DATETIME` | `NOT NULL` | `CURRENT_TIMESTAMP` | 좋아요를 누른 일시 |
 
 * **복합 기본키 제약**: `PRIMARY KEY (user_id, playlist_id)`를 통해 한 사용자가 동일 플레이리스트에 중복으로 좋아요를 누르는 것을 방지합니다.
@@ -101,26 +107,32 @@
 ---
 
 #### 5) `messages` (실시간 라운지 채팅 내역 테이블)
-라운지 내 실시간 채팅 메시지를 저장하고 최근 대화 목록(최대 100건)을 제공합니다.
+라운지 내 실시간 채팅 메시지를 저장하고 최근 대화 목록(최대 100건)을 제공합니다. 메시지를 저장할 때마다 해당 라운지의 최신 100건을 제외한 나머지를 삭제합니다.
 
 | 컬럼명 | 데이터 타입 | 제약 조건 | 기본값 | 설명 및 역할 |
 | :--- | :--- | :--- | :--- | :--- |
-| **`id`** | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | 자동 증가 | 채팅 메시지 고유 번호 |
-| **`room`** | `TEXT` | `NOT NULL` | - | 메시지가 전송된 라운지 코드 (`lounges.room`) |
-| **`user_id`** | `TEXT` | `NOT NULL` | - | 작성자 로그인 아이디 (`users.user_id`) |
-| **`nickname`** | `TEXT` | `NOT NULL` | - | 메시지 작성 시점의 닉네임 |
-| **`text`** | `TEXT` | `NOT NULL` | - | 채팅 메시지 본문 (1~300자) |
-| **`created_at`** | `TEXT` | `NOT NULL` | - | 작성 시각 (UTC ISO-8601 문자열) |
+| **`id`** | `INT` | `PRIMARY KEY AUTO_INCREMENT` | 자동 증가 | 채팅 메시지 고유 번호 |
+| **`room`** | `VARCHAR(64)` | `NOT NULL` | - | 메시지가 전송된 라운지 코드 (`lounges.room`) |
+| **`user_id`** | `VARCHAR(64)` | `NOT NULL` | - | 작성자 로그인 아이디 (`users.user_id`) |
+| **`nickname`** | `VARCHAR(64)` | `NOT NULL` | - | 메시지 작성 시점의 닉네임 |
+| **`text`** | `VARCHAR(500)` | `NOT NULL` | - | 채팅 메시지 본문 (1~300자) |
+| **`created_at`** | `VARCHAR(64)` | `NOT NULL` | - | 작성 시각 (UTC ISO-8601 문자열) |
 
 ---
 
 ### 1.4 데이터베이스 트리거(Triggers) 및 인덱스(Indexes)
 | 구분 | 명칭 | 대상 테이블 | 동작 시점 및 설명 |
 | :--- | :--- | :--- | :--- |
-| **Trigger** | `update_playlist_timestamp` | `playlists` | `title`, `songs`(`youtubeURL`) 수정 시 `updated_at = CURRENT_TIMESTAMP` 자동 갱신 |
-| **Trigger** | `increment_playlist_like_count` | `playlist_likes` | `AFTER INSERT` 시 해당 `playlists.likes` 값을 `+ 1` 자동 증가 |
-| **Trigger** | `decrement_playlist_like_count` | `playlist_likes` | `AFTER DELETE` 시 해당 `playlists.likes` 값을 `- 1` 자동 감소 |
+| **Trigger** | `update_playlist_timestamp` | `playlists` | `BEFORE UPDATE` 시 `title` 또는 `songs`가 바뀌면 `updated_at = CURRENT_TIMESTAMP` 자동 갱신 |
+| **Trigger** | `trg_like_add` | `playlist_likes` | `AFTER INSERT` 시 해당 `playlists.likes` 값을 `+ 1` 자동 증가 |
+| **Trigger** | `trg_like_remove` | `playlist_likes` | `AFTER DELETE` 시 해당 `playlists.likes` 값을 `- 1` 자동 감소 (0 미만으로 내려가지 않음) |
+| **Index** | `idx_playlists_owner_id` | `playlists(owner_id)` | 회원별 플레이리스트 조회 |
+| **Index** | `idx_playlists_likes` | `playlists(likes DESC)` | 좋아요 순 정렬 |
+| **Index** | `idx_playlist_likes_playlist_id` | `playlist_likes(playlist_id)` | 플레이리스트별 좋아요 조회 |
 | **Index** | `idx_messages_room_id` | `messages(room, id)` | 라운지별 최근 채팅 메시지 100건 고속 조회 및 오래된 메시지 정리 |
+
+* 함께 듣기 방 관련 테이블(`playlist_rooms`, `room_messages`)의 인덱스는 [함께 듣기 방 명세](room_system_명세서_참고용.md)를 참고합니다.
+* 동시 수정이 일어날 수 있는 계정 정보 수정과 방 재생 제어·종료는 `SELECT ... FOR UPDATE`로 행을 잠근 뒤 갱신합니다.
 
 ---
 ---
