@@ -198,8 +198,8 @@ class RoomTests(unittest.TestCase):
         lounge.hub.playlist_room_join(room_id, token, user_id, user_id, (user_id * 24)[:24])
         return token
 
-    def leave(self, room_id, client, token):
-        response = client.post(f'/api/playlist-rooms/{room_id}/leave', json={'connection': token})
+    def leave(self, room_id, client, token, exit=False):
+        response = client.post(f'/api/playlist-rooms/{room_id}/leave', json={'connection': token, 'exit': exit})
         self.assertEqual(response.status_code, 200)
 
     def status(self, room_id):
@@ -267,6 +267,19 @@ class RoomTests(unittest.TestCase):
         finally:
             for token in (new_token, guest_token):
                 lounge.hub.playlist_room_leave(room_id, token)
+
+    def test_exit_button_hands_over_without_waiting(self):
+        # 나가기 버튼(exit=true)은 기다리는 시간과 상관없이 바로 방장을 넘겨요
+        room_id = self.room_id()
+        host_token = self.join(room_id, 'host_user', 'h')
+        guest_token = self.join(room_id, 'guest_user', 'g')
+        lounge.ROOM_DEPARTURE_GRACE_SECONDS = 60
+        try:
+            self.leave(room_id, self.host, host_token, exit=True)
+            self.assertEqual(self.status(room_id)['host_id'], self.guest_pk)
+        finally:
+            lounge.ROOM_DEPARTURE_GRACE_SECONDS = 0
+            lounge.hub.playlist_room_leave(room_id, guest_token)
 
 
 if __name__ == '__main__':

@@ -289,6 +289,7 @@ dialog { width: min(560px, 94vw); }
 dialog.listen-room-dialog { width: min(1040px, 96vw); max-height: 94vh; overflow-y: auto; }
 .listen-room-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .listen-room-actions { display: flex; gap: 8px; }
+.listen-room-actions [hidden] { display: none; } /* .secondary의 display가 hidden 속성을 덮어써서 방장이 아닌 사람에게도 방 종료 버튼이 보이던 문제 */
 .listen-room-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; margin-top: 16px; }
 .listen-room-join { margin: 4px 0 8px; }
 .listen-room-people { list-style: none; padding: 0; margin: 0 0 16px; font-size: 14px; display: grid; gap: 6px; }

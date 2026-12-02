@@ -1169,13 +1169,17 @@ def playlist_room_events(room_id):
 
 @app.post('/api/playlist-rooms/<int:room_id>/leave')
 def leave_playlist_room(room_id):
-    """방 명시적 퇴장"""
+    """방 퇴장. exit=true(나가기 버튼 등 직접 나감)면 기다리지 않고 바로 방장 넘기기·빈 방 닫기를 확인합니다."""
     if not session.get('user_pk'):
         return auth_error()
-    token = str((request.get_json(silent=True) or {}).get('connection', ''))
+    data = request.get_json(silent=True) or {}
+    token = str(data.get('connection', ''))
     if token:
         hub.playlist_room_leave(room_id, token)
-        schedule_room_check(room_id)
+        if data.get('exit') is True:
+            check_room_after_departure(room_id)
+        else:
+            schedule_room_check(room_id)
     return jsonify({'ok': True})
 
 

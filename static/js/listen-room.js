@@ -208,9 +208,10 @@ class ListenSession {
         this.status("연결이 끊겨 다시 연결하고 있어요…");
         this.reconnectTimer = setTimeout(() => this.connect(), Math.min(10000, 1000 * 2 ** this.retry++));
     }
-    release(token) {
+    // exit: 사용자가 직접 방을 나간 경우(나가기 버튼 등). 서버가 기다리지 않고 바로 방장을 넘기거나 빈 방을 닫아요.
+    release(token, exit = false) {
         if (!token) return;
-        fetch(`/api/playlist-rooms/${this.roomId}/leave`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection: token }), keepalive: true }).catch(() => {});
+        fetch(`/api/playlist-rooms/${this.roomId}/leave`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection: token, exit }), keepalive: true }).catch(() => {});
     }
     updateClock(serverTime) {
         if (serverTime) this.clockOffset = parseTime(serverTime) - Date.now();
@@ -364,7 +365,7 @@ class ListenSession {
         clearInterval(this.timer);
         clearTimeout(this.reconnectTimer);
         this.source?.close();
-        this.release(this.token);
+        this.release(this.token, true);
         this.source = null;
         this.listeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));
         this.player.destroy();
