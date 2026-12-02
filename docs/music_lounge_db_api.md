@@ -158,34 +158,49 @@
 | 분류 | Method | Endpoint | 설명 | 인증 필요 |
 | :--- | :---: | :--- | :--- | :---: |
 | **인증/계정** | `POST` | `/login` | 로그인 및 미가입 아이디 자동 회원가입 | X |
-| **인증/계정** | `POST` | `/logout` | 실시간 라운지 연결 종료 및 로그아웃 | O |
+| **인증/계정** | `POST` | `/logout` | 실시간 라운지 연결 종료 및 로그아웃 | X |
 | **회원/프로필** | `GET` | `/api/me` | 내 프로필 정보(아이디, 닉네임, 태그, 권한 등) 조회 | O |
 | **회원/프로필** | `PATCH` | `/api/me` | 내 닉네임, 취향 태그, 프로필 이미지, 비밀번호 수정 | O |
-| **회원/프로필** | `DELETE` | `/api/me` | 회원 탈퇴 (연관 플레이리스트·좋아요 CASCADE 삭제) | O |
+| **회원/프로필** | `DELETE` | `/api/me` | 회원 탈퇴 (연관 플레이리스트·좋아요·함께 듣기 방 CASCADE 삭제) | O |
 | **회원/프로필** | `GET` | `/api/me/likes` | 내가 좋아요 누른 플레이리스트 목록 조회 | O |
-| **회원/프로필** | `GET` | `/api/members/<member_id>` | 특정 참여자 프로필 및 공개 플레이리스트 목록 조회 | X |
 | **라운지** | `GET` | `/api/rooms` | 전체 장르 라운지 목록 및 현재 접속 인원수 조회 | X |
-| **라운지** | `GET` | `/api/rooms/<room>` | 특정 라운지 상세 정보, 참여자 목록, Top 3 랭킹 조회 | X |
-| **라운지** | `GET` | `/api/rooms/<room>/playlists` | 해당 라운지에 공유된 플레이리스트 목록 및 랭킹 조회 | X |
+| **라운지** | `GET` | `/api/rooms/<room>/playlists` | 해당 라운지에 공유된 플레이리스트 목록 조회 (로그인 시 수집 상태 포함) | X |
 | **라운지** | `POST` | `/api/rooms/<room>/playlists` | 플레이리스트 생성과 동시에 해당 라운지에 즉시 공유 | O |
 | **라운지** | `POST` | `/api/rooms/<room>/playlists/<id>/like` | 플레이리스트 좋아요 토글 (추가/취소) | O |
 | **내 보관함** | `GET` | `/api/me/playlists` | 내 보관함 플레이리스트 목록 조회 | O |
 | **내 보관함** | `POST` | `/api/me/playlists` | 내 보관함에 새 플레이리스트 생성 | O |
 | **내 보관함** | `PATCH` | `/api/me/playlists/<id>` | 내 플레이리스트 제목·장르·수록곡 수정 | O |
 | **내 보관함** | `DELETE` | `/api/me/playlists/<id>` | 내 플레이리스트 삭제 | O |
-| **내 보관함** | `PUT` | `/api/me/playlists/<id>/share` | 내 플레이리스트의 특정 라운지 공유 설정/해제 | O |
-| **내 보관함** | `POST` | `/api/playlists/<id>/copy` | 타인의 공유 플레이리스트를 내 보관함으로 복제 | O |
+| **내 보관함** | `PUT` | `/api/me/playlists/<id>/share` | `{room, enabled}` 내 플레이리스트의 특정 라운지 공유 설정/해제 | O |
+| **내 보관함** | `POST` | `/api/playlists/cart-combine` | 전달된 제목·곡으로 플레이리스트 생성, 선택적으로 라운지 공유 | O |
 | **유튜브** | `POST` | `/api/import` | 유튜브 영상 URL의 곡 정보(oEmbed). 재생목록 URL은 `playlist_id` 반환 | O |
-| **유튜브** | `POST` | `/api/import/videos` | 브라우저가 IFrame API로 읽은 재생목록 영상 ID들의 곡 정보 | O |
-| **통합 검색** | `GET` | `/api/search` | 제목, 닉네임, 취향 태그, 수록곡/가수 통합 검색 | X |
-| **실시간/채팅** | `GET` | `/api/rooms/<room>/events` | 라운지 실시간 SSE 이벤트 스트림 구독 | O |
+| **유튜브** | `POST` | `/api/import/videos` | 브라우저가 IFrame API로 읽은 재생목록 영상 ID들의 곡 정보 (최대 100곡) | O |
+| **검색** | `GET` | `/api/search?q=&room=` | 라운지에 공유된 플레이리스트를 제목·작성자 닉네임으로 검색, 좋아요 순 최대 20개 | X |
+| **찾기·수집** | `GET` | `/api/discovery/songs?q=` | DB에 담긴 곡을 제목·가수로 검색, 최대 10곡 | X |
+| **찾기·수집** | `GET` | `/api/discovery/playlists?first=&second=&third=` | 선택한 1~3곡(영상 ID)이 모두 담긴 플레이리스트, 좋아요 순 최대 30개 | X |
+| **찾기·수집** | `POST` | `/api/discovery/playlists/<id>/collect` | 플레이리스트를 내 수집한 플레이리스트로 복사 | O |
+| **실시간/채팅** | `GET` | `/api/rooms/<room>/events?connection=<token>` | 라운지 실시간 SSE 이벤트 스트림 구독 | O |
 | **실시간/채팅** | `GET`, `POST` | `/api/rooms/<room>/messages` | 라운지 최근 채팅 100건 조회(`GET`) 및 메시지 전송(`POST`) | O |
-| **실시간/채팅** | `POST` | `/api/rooms/<room>/sync` | 라운지 내 실시간 동시 청취(`sync_play`) 재생 위치 동기화 | O |
-| **실시간/채팅** | `POST` | `/api/rooms/<room>/leave` | 라운지 현재 연결 명시적 퇴장 | O |
+| **실시간/채팅** | `POST` | `/api/rooms/<room>/listening` | `{connection, playlist_id}` 현재 듣는 플레이리스트 알림 (NOW LISTENING 표시용) | O |
+| **실시간/채팅** | `POST` | `/api/rooms/<room>/leave` | `{connection}` 라운지 현재 연결 명시적 퇴장 | O |
+| **AI 추천** | `POST` | `/api/rooms/<room>/ai-recommend` | `{request?}` AI 노래 추천, 요청자에게만 응답 | O |
+| **함께 듣기 방** | `GET` | `/api/rooms/<room>/playlist-rooms` | 라운지의 활성 방 목록 조회 | X |
+| **함께 듣기 방** | `POST` | `/api/rooms/<room>/playlist-rooms` | `{playlist_id, title?}` 방 만들기 | O |
+| **함께 듣기 방** | `GET` | `/api/playlist-rooms/<id>` | 방 상세(현재 곡·동기화 위치·대기열·참여자·`server_time`) | O |
+| **함께 듣기 방** | `DELETE` | `/api/playlist-rooms/<id>` | 방장의 방 종료 | O |
+| **함께 듣기 방** | `POST` | `/api/playlist-rooms/<id>/control` | 방장 전용 재생 제어(`play`·`pause`·`seek`·`next_track`·`prev_track`·`change_track`) | O |
+| **함께 듣기 방** | `GET`, `POST` | `/api/playlist-rooms/<id>/messages` | 방 채팅 조회·전송 | O |
+| **함께 듣기 방** | `GET` | `/api/playlist-rooms/<id>/events?connection=<token>` | 방 SSE 이벤트 스트림 구독 | O |
+| **함께 듣기 방** | `POST` | `/api/playlist-rooms/<id>/leave` | `{connection}` 방 퇴장 | O |
+
+* 함께 듣기 방 API의 요청·응답 상세는 [함께 듣기 방 명세](room_system_명세서_참고용.md)를 참고합니다.
+* 화면 라우트(`GET /`, `GET /login`, `GET /mypage`)는 API가 아니므로 표에서 제외했습니다.
 
 ---
 
 ### 2.3 도메인별 상세 API 명세
+
+> ⚠️ 아래 상세 명세 중 `GET /api/members/<member_id>`, `GET /api/rooms/<room>`, `POST /api/playlists/<id>/copy`, `POST /api/rooms/<room>/sync`는 **현재 코드에 구현되어 있지 않습니다.** 구현 여부는 위 요약표를 기준으로 확인해주세요.
 
 #### 1) 인증 및 회원 프로필 API (`users` 연동)
 
