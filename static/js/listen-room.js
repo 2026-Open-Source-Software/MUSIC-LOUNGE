@@ -253,11 +253,11 @@ class ListenSession {
         this.self = data.self;
         this.hostMember = data.host?.member_id;
         $("listen-room-title").textContent = data.title;
-        this.chat.open(data.title);
         $("listen-room-meta").textContent = `${data.playlist_title} · 방장 ${data.host?.nickname || ""}${this.isHost ? " (나)" : ""}`;
         $("listen-room-close").hidden = !this.isHost;
         $("listen-room-messages").replaceChildren();
         this.messageIds.clear();
+        this.chat.open(data.title);
         (data.messages || []).forEach((message) => this.appendMessage(message));
         this.renderPeople(data.participants || []);
         this.playback = data.playback;
