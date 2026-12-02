@@ -12,16 +12,8 @@ permissions:
 
 jobs:
   pip-audit:
-    name: pip-audit (${{ matrix.target.label }})
+    name: pip-audit (웹 앱)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target:
-          - label: 웹 앱
-            file: requirements.txt
-            blocking: true
-    continue-on-error: ${{ !matrix.target.blocking }}
     steps:
       - name: 코드 가져오기
         uses: actions/checkout@v4
@@ -35,4 +27,4 @@ jobs:
         run: pip install pip-audit
 
       - name: 알려진 취약점 점검
-        run: pip-audit -r ${{ matrix.target.file }} --desc
+        run: pip-audit -r requirements.txt --desc
