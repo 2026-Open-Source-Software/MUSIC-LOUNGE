@@ -18,12 +18,6 @@ let aiBusy = false;
 let aiMode = false;
 let aiLastRequest = "";
 let aiSongs = [];
-// 메인·개별 라운지 입력창. AI 추천은 지금 보고 있는 탭의 입력창에서 요청합니다.
-const COMPOSERS = {
-    "main-chat-tab": { form: "chat-form", input: "chat-input", toggle: "ai-recommend-btn" },
-    "playlist-chat-tab": { form: "playlist-chat-form", input: "playlist-chat-input", toggle: "playlist-ai-btn" },
-};
-let activeChatTab = "main-chat-tab";
 let aiParts = null; // AI 모드가 켜진 입력창
 // 라운지에 처음 들어왔을 때 AI 버튼 위에 사용법 말풍선을 한 번 보여줍니다.
 const AI_TIP_KEY = "musicLounge.aiTipSeen";
@@ -37,10 +31,10 @@ function hideAiTip() {
     $("ai-tip").classList.remove("peek");
     try { localStorage.setItem(AI_TIP_KEY, "1"); } catch { /* ignore */ }
 }
-function composerParts(tabId = activeChatTab) {
-    const ids = COMPOSERS[tabId];
-    const form = $(ids.form);
-    return { form, input: $(ids.input), send: form.querySelector('[type="submit"]'), toggle: $(ids.toggle) };
+// 라운지 채팅 입력창. AI 추천도 이 입력창에서 요청합니다.
+function composerParts() {
+    const form = $("chat-form");
+    return { form, input: $("chat-input"), send: form.querySelector('[type="submit"]'), toggle: $("ai-recommend-btn") };
 }
 const AI_PLACEHOLDER = "분위기 입력 / 비우면 내 플리 기반 추천";
 const AI_MAX_REQUEST = 100;
@@ -66,8 +60,6 @@ function updateListeningPanel() {
     document.querySelector(".mini-record").classList.toggle("is-playing", playbackActive);
     updateListeningControls();
     renderAudience();
-    $("playlist-chat-title").textContent = listeningPlaylist?.title || "플레이리스트를 선택해주세요";
-    $("playlist-chat-description").textContent = listeningPlaylist ? "함께 음악을 듣는 사람들을 위한 채팅창입니다." : "플레이리스트를 선택해 채팅에 참여하세요.";
 }
 // Server presence gives each participant's playing playlist ids; show who plays the one open here.
 function renderAudience() {
@@ -98,7 +90,6 @@ function renderAudience() {
     text.replaceChildren(el("strong", "", others[0].nickname), rest ? `님 외 ${rest}명이 함께 듣는 중` : "님이 듣는 중");
 }
 function resetListening() {
-    selectChatTab("main-chat-tab");
     listeningPlaylist = null;
     playbackActive = false;
     updateListeningPanel();
@@ -106,36 +97,13 @@ function resetListening() {
 }
 
 function feedback(error) { $("page-feedback").textContent = error.message; }
-function selectChatTab(id) {
-    if (aiMode && !aiBusy && id !== activeChatTab) setAiMode(false);
-    activeChatTab = id;
-    $(COMPOSERS[id].form).before($("ai-area")); // AI 결과·안내는 두 탭이 함께 씁니다
-    ["main-chat-tab", "playlist-chat-tab"].forEach((tabId) => {
-        const tab = $(tabId);
-        const active = tabId === id;
-        tab.setAttribute("aria-selected", String(active));
-        tab.tabIndex = active ? 0 : -1;
-        $(tab.getAttribute("aria-controls")).hidden = !active;
-    });
-}
-const chatTabs = [$("main-chat-tab"), $("playlist-chat-tab")];
-chatTabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => selectChatTab(tab.id));
-    tab.addEventListener("keydown", (event) => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-        event.preventDefault();
-        const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index;
-        selectChatTab(chatTabs[next].id);
-        chatTabs[next].focus();
-    });
-});
 function updateStatus(status) {
     connected = status === "connected";
     $("connection-status").textContent = { connecting: "연결 중…", connected: "● 실시간 연결", reconnecting: "재연결 중…", offline: "연결 대기" }[status];
     $("connection-status").dataset.state = status;
     $("chat-input").disabled = !connected || aiBusy;
     $("chat-form").querySelector('[type="submit"]').disabled = !connected || aiBusy;
-    if (!aiBusy) $("ai-recommend-btn").disabled = $("playlist-ai-btn").disabled = !connected;
+    if (!aiBusy) $("ai-recommend-btn").disabled = !connected;
     if (!connected) {
         listeningParticipants = [];
         updateListeningPanel();
@@ -390,11 +358,6 @@ $("chat-form").addEventListener("submit", async (event) => {
     } catch (error) { $("chat-feedback").textContent = error.message; }
     finally { button.disabled = !connected; }
 });
-$("playlist-chat-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (aiMode && aiParts?.form === event.currentTarget) { await requestAiRecommendation(aiParts.input.value.trim().slice(0, AI_MAX_REQUEST)); return; }
-    // 개별 라운지 메시지 전송은 함께 듣기(/api/playlist-rooms) 연동 때 연결합니다.
-});
 // ---- AI recommendation: button -> the chat input becomes a request box -> Enter ----
 function closeAiResult() {
     aiSongs = [];
@@ -496,7 +459,7 @@ async function requestAiRecommendation(request) {
         if (aiMode && connected) input.focus(); // on an error the typed request stays so it can be retried
     }
 }
-[$("ai-recommend-btn"), $("playlist-ai-btn")].forEach((button) => button.addEventListener("click", () => { hideAiTip(); if (currentRoom && connected && !aiBusy) setAiMode(!aiMode); }));
+$("ai-recommend-btn").addEventListener("click", () => { hideAiTip(); if (currentRoom && connected && !aiBusy) setAiMode(!aiMode); });
 $("ai-tip-close").addEventListener("click", hideAiTip);
 // ✨ 버튼에 마우스를 올리거나 키보드로 이동하면 사용법 말풍선을 잠깐 보여줍니다(처음 안내를 닫은 뒤에도).
 function peekAiTip(on) {
@@ -510,15 +473,13 @@ function peekAiTip(on) {
         tip.hidden = true;
     }
 }
-[$("ai-recommend-btn"), $("playlist-ai-btn")].forEach((button) => {
-    button.addEventListener("mouseenter", () => peekAiTip(true));
-    button.addEventListener("mouseleave", () => peekAiTip(false));
-    button.addEventListener("focus", () => peekAiTip(true));
-    button.addEventListener("blur", () => peekAiTip(false));
-});
-[$("chat-input"), $("playlist-chat-input")].forEach((input) => input.addEventListener("keydown", (event) => {
+$("ai-recommend-btn").addEventListener("mouseenter", () => peekAiTip(true));
+$("ai-recommend-btn").addEventListener("mouseleave", () => peekAiTip(false));
+$("ai-recommend-btn").addEventListener("focus", () => peekAiTip(true));
+$("ai-recommend-btn").addEventListener("blur", () => peekAiTip(false));
+$("chat-input").addEventListener("keydown", (event) => {
     if (event.key === "Escape" && aiMode && !aiBusy) { event.preventDefault(); setAiMode(false); }
-}));
+});
 $("ai-result-close").addEventListener("click", closeAiResult);
 $("ai-again-btn").addEventListener("click", () => requestAiRecommendation(aiLastRequest));
 $("ai-save-btn").addEventListener("click", async () => {
