@@ -18,6 +18,28 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_pw
+          MYSQL_DATABASE: music_lounge_test
+          MYSQL_USER: lounge_user
+          MYSQL_PASSWORD: ci_user_pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -pci_root_pw --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: lounge_user
+      DB_PASSWORD: ci_user_pw
+      TEST_DB_NAME: music_lounge_test
+      SECRET_KEY: ci-secret-key
     steps:
       - name: 코드 가져오기
         uses: actions/checkout@v4
@@ -29,7 +51,29 @@ jobs:
           cache: pip
 
       - name: 의존성 설치
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt coverage
 
-      - name: unittest 실행 (네트워크 없이 가짜 응답 사용)
-        run: python -m unittest discover -s tests -v
+      - name: 테스트 DB 스키마 적용
+        run: mysql -h127.0.0.1 -P3306 -uroot -pci_root_pw music_lounge_test < db/init.sql
+
+      - name: unittest 실행 (네트워크 없이 가짜 응답 사용, 커버리지 측정)
+        run: coverage run --source=. --omit='tests/*' -m unittest discover -s tests -v
+
+      - name: 커버리지 요약을 실행 결과 페이지에 표시
+        if: always()
+        run: |
+          echo "### 테스트 커버리지 (Python ${{ matrix.python-version }})" >> "$GITHUB_STEP_SUMMARY"
+          coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+          coverage report
+
+      - name: HTML 커버리지 리포트 생성
+        if: always() && matrix.python-version == '3.11'
+        run: coverage html -d htmlcov
+
+      - name: HTML 커버리지 리포트 업로드
+        if: always() && matrix.python-version == '3.11'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: htmlcov/
+          retention-days: 14

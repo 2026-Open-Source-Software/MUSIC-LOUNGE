@@ -12,14 +12,13 @@ from flask import (
 import os
 import re
 import secrets
-import sqlite3
 import time
 from datetime import datetime, timezone
 from queue import Empty
 from urllib.parse import urlsplit
 from werkzeug.security import generate_password_hash, check_password_hash
 
-from storage import init_db, connect_db
+from storage import init_db, connect_db, DBError, IntegrityError
 from sample_data import ROOMS
 import playlist_service as library
 import discovery_service
@@ -60,7 +59,7 @@ def get_lounge_rooms():
                 'thumbnail_image': row['thumbnail_image'],
                 'current_users': len(hub.participants(room_key)),
             }
-    except sqlite3.Error:
+    except DBError:
         pass
 
     if not rooms:
@@ -92,12 +91,12 @@ def request_identity():
     with connect_db() as db:
         if user_pk:
             account = db.execute(
-                'SELECT id, user_id, nickname, status FROM users WHERE id = ?',
+                'SELECT id, user_id, nickname, status FROM users WHERE id = %s',
                 (user_pk,),
             ).fetchone()
         else:
             account = db.execute(
-                'SELECT id, user_id, nickname, status FROM users WHERE user_id = ?',
+                'SELECT id, user_id, nickname, status FROM users WHERE user_id = %s',
                 (user_id,),
             ).fetchone()
 
@@ -167,7 +166,7 @@ def login_submit():
     try:
         with connect_db() as db:
             account = db.execute(
-                'SELECT * FROM users WHERE user_id = ?',
+                'SELECT * FROM users WHERE user_id = %s',
                 (user_id,),
             ).fetchone()
             if account:
@@ -181,11 +180,11 @@ def login_submit():
                 if not (2 <= len(nickname) <= 20):
                     return jsonify({'error': '닉네임은 2~20자로 입력해주세요.'}), 400
                 cursor = db.execute(
-                    'INSERT INTO users (user_id, password_hash, nickname, tag, profile_image) VALUES (?, ?, ?, ?, ?)',
+                    'INSERT INTO users (user_id, password_hash, nickname, tag, profile_image) VALUES (%s, %s, %s, %s, %s)',
                     (user_id, generate_password_hash(password), nickname, tag, profile_image),
                 )
                 user_pk = cursor.lastrowid
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         return jsonify({'error': '이미 생성된 아이디입니다. 다시 로그인해주세요.'}), 409
 
     hub.logout(session.get('session_id'))
@@ -223,7 +222,7 @@ def profile():
 
     if request.method == 'DELETE':
         with connect_db() as db:
-            db.execute('DELETE FROM users WHERE id = ?', (user_pk,))
+            db.execute('DELETE FROM users WHERE id = %s', (user_pk,))
         hub.logout(session.get('session_id'))
         session.clear()
         for room in get_lounge_rooms():
@@ -238,8 +237,7 @@ def profile():
         nickname = nickname.strip()
 
         with connect_db() as db:
-            db.execute('BEGIN IMMEDIATE')
-            account = db.execute('SELECT * FROM users WHERE id = ?', (user_pk,)).fetchone()
+            account = db.execute('SELECT * FROM users WHERE id = %s FOR UPDATE', (user_pk,)).fetchone()
             if not account:
                 return auth_error()
 
@@ -251,14 +249,14 @@ def profile():
                 if not isinstance(current, str) or not check_password_hash(account['password_hash'], current):
                     raise library.ValidationError('현재 비밀번호가 일치하지 않습니다.')
                 db.execute(
-                    'UPDATE users SET password_hash = ? WHERE id = ?',
+                    'UPDATE users SET password_hash = %s WHERE id = %s',
                     (generate_password_hash(password), user_pk),
                 )
 
             tag = data.get('tag', account['tag'])
             profile_image = data.get('profile_image', account['profile_image'])
             db.execute(
-                'UPDATE users SET nickname = ?, tag = ?, profile_image = ? WHERE id = ?',
+                'UPDATE users SET nickname = %s, tag = %s, profile_image = %s WHERE id = %s',
                 (nickname, tag, profile_image, user_pk),
             )
 
@@ -269,7 +267,7 @@ def profile():
 
     with connect_db() as db:
         account = db.execute(
-            'SELECT id, user_id, nickname, tag, profile_image, role FROM users WHERE id = ?',
+            'SELECT id, user_id, nickname, tag, profile_image, role FROM users WHERE id = %s',
             (user_pk,),
         ).fetchone()
     if not account:
@@ -299,7 +297,7 @@ def my_liked_playlists():
             FROM playlist_likes pl
             JOIN playlists p ON pl.playlist_id = p.id
             JOIN users u ON p.owner_id = u.id
-            WHERE pl.user_id = ?
+            WHERE pl.user_id = %s
             ORDER BY pl.created_at DESC
             ''',
             (session['user_pk'],),
@@ -364,6 +362,7 @@ def search_playlists():
         results = [p for p in results if q in p['title'].lower() or q in p['user'].lower()]
     results.sort(key=lambda p: (-p['likes'], p['id']))
     return jsonify([library.public(p) for p in results[:20]])
+
 
 @app.get('/api/discovery/songs')
 def discovery_songs():
@@ -457,7 +456,7 @@ def like(room, playlist_id):
 def chat_history(room):
     with connect_db() as db:
         rows = db.execute(
-            'SELECT id, user_id, nickname, text, created_at FROM messages WHERE room = ? ORDER BY id DESC LIMIT 100',
+            'SELECT id, user_id, nickname, text, created_at FROM messages WHERE room = %s ORDER BY id DESC LIMIT 100',
             (room,),
         ).fetchall()
     return [
@@ -492,7 +491,7 @@ def messages(room):
     now = datetime.now(timezone.utc).isoformat()
     with connect_db() as db:
         cursor = db.execute(
-            'INSERT INTO messages (room, user_id, nickname, text, created_at) VALUES (?, ?, ?, ?, ?)',
+            'INSERT INTO messages (room, user_id, nickname, text, created_at) VALUES (%s, %s, %s, %s, %s)',
             (room, session['user_id'], session['nickname'], text.strip(), now),
         )
         message = {
@@ -503,7 +502,15 @@ def messages(room):
             'created_at': now,
         }
         db.execute(
-            'DELETE FROM messages WHERE room = ? AND id NOT IN (SELECT id FROM messages WHERE room = ? ORDER BY id DESC LIMIT 100)',
+            '''
+            DELETE FROM messages
+            WHERE room = %s
+              AND id NOT IN (
+                  SELECT id FROM (
+                      SELECT id FROM messages WHERE room = %s ORDER BY id DESC LIMIT 100
+                  ) AS keep_msgs
+              )
+            ''',
             (room, room),
         )
     hub.publish(room, 'message', {'room': room, 'message': message})
@@ -620,7 +627,7 @@ def get_room_chat_history(db, room_id):
         """
         SELECT id, room_id, user_id, nickname, text, created_at
         FROM room_messages
-        WHERE room_id = ?
+        WHERE room_id = %s
         ORDER BY id DESC LIMIT 100
         """,
         (room_id,),
@@ -691,7 +698,7 @@ def list_playlist_rooms(room):
             FROM playlist_rooms pr
             JOIN users u ON pr.host_id = u.id
             JOIN playlists p ON pr.playlist_id = p.id
-            WHERE pr.lounge_room = ? AND pr.status != 'CLOSED'
+            WHERE pr.lounge_room = %s AND pr.status != 'CLOSED'
             ORDER BY pr.id DESC
         """, (room,)).fetchall()
 
@@ -727,7 +734,7 @@ def list_playlist_rooms(room):
 
     if idle:
         with connect_db() as db:
-            db.executemany("UPDATE playlist_rooms SET status = 'CLOSED' WHERE id = ?", [(i,) for i in idle])
+            db.executemany("UPDATE playlist_rooms SET status = 'CLOSED' WHERE id = %s", [(i,) for i in idle])
     return jsonify({'success': True, 'data': room_list, 'server_time': now_iso()})
 
 
@@ -748,7 +755,7 @@ def create_playlist_room(room):
 
     with connect_db() as db:
         pl = db.execute("""
-            SELECT p.*, u.user_id, u.nickname FROM playlists p JOIN users u ON p.owner_id = u.id WHERE p.id = ?
+            SELECT p.*, u.user_id, u.nickname FROM playlists p JOIN users u ON p.owner_id = u.id WHERE p.id = %s
         """, (playlist_id,)).fetchone()
         if not pl:
             return jsonify({'error': '플레이리스트를 찾을 수 없습니다.'}), 404
@@ -766,7 +773,7 @@ def create_playlist_room(room):
             INSERT INTO playlist_rooms (
                 lounge_room, playlist_id, host_id, title,
                 current_track_index, current_video_id, current_position_sec, is_playing, synced_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 0.0, 0, ?)
+            ) VALUES (%s, %s, %s, %s, %s, %s, 0.0, 0, %s)
         """, (room, playlist_id, session['user_pk'], room_title, first_idx, songs[first_idx]['video_id'], now_iso()))
         new_room_id = cur.lastrowid
 
@@ -814,7 +821,7 @@ def get_playlist_room_detail(room_id):
             FROM playlist_rooms pr
             JOIN users u ON pr.host_id = u.id
             JOIN playlists p ON pr.playlist_id = p.id
-            WHERE pr.id = ?
+            WHERE pr.id = %s
         """, (room_id,)).fetchone()
 
     if not r or r['status'] == 'CLOSED':
@@ -878,7 +885,7 @@ def control_playlist_room(room_id):
         return auth_error()
 
     with connect_db() as db:
-        r = db.execute("SELECT * FROM playlist_rooms WHERE id = ?", (room_id,)).fetchone()
+        r = db.execute("SELECT * FROM playlist_rooms WHERE id = %s FOR UPDATE", (room_id,)).fetchone()
         if not r or r['status'] == 'CLOSED':
             return jsonify({'error': '방을 찾을 수 없습니다.'}), 404
 
@@ -886,7 +893,7 @@ def control_playlist_room(room_id):
         if r['host_id'] != session['user_pk']:
             return jsonify({'error': '호스트만 재생을 제어할 수 있습니다.'}), 403
 
-        pl = db.execute("SELECT songs FROM playlists WHERE id = ?", (r['playlist_id'],)).fetchone()
+        pl = db.execute("SELECT songs FROM playlists WHERE id = %s", (r['playlist_id'],)).fetchone()
         songs = unpack_songs(pl['songs']) if pl else []
         if not songs:
             return jsonify({'error': '수록곡이 비어있는 플레이리스트입니다.'}), 400
@@ -932,9 +939,9 @@ def control_playlist_room(room_id):
 
         db.execute("""
             UPDATE playlist_rooms
-            SET current_track_index = ?, current_video_id = ?, current_position_sec = ?,
-                is_playing = ?, synced_at = ?
-            WHERE id = ?
+            SET current_track_index = %s, current_video_id = %s, current_position_sec = %s,
+                is_playing = %s, synced_at = %s
+            WHERE id = %s
         """, (cur_idx, new_video_id, cur_pos, is_playing, synced_at, room_id))
 
     sync_payload = {
@@ -962,13 +969,13 @@ def close_playlist_room(room_id):
         return auth_error()
 
     with connect_db() as db:
-        r = db.execute("SELECT * FROM playlist_rooms WHERE id = ?", (room_id,)).fetchone()
+        r = db.execute("SELECT * FROM playlist_rooms WHERE id = %s FOR UPDATE", (room_id,)).fetchone()
         if not r:
             return jsonify({'error': '방을 찾을 수 없습니다.'}), 404
         if r['host_id'] != session['user_pk']:
             return jsonify({'error': '호스트만 방을 종료할 수 있습니다.'}), 403
 
-        db.execute("UPDATE playlist_rooms SET status = 'CLOSED' WHERE id = ?", (room_id,))
+        db.execute("UPDATE playlist_rooms SET status = 'CLOSED' WHERE id = %s", (room_id,))
 
     hub.publish_playlist_room(room_id, 'room_closed', {'room_id': room_id})
     hub.publish(r['lounge_room'], 'playlist_rooms_changed', {'room': r['lounge_room'], 'room_id': room_id})
@@ -999,13 +1006,13 @@ def send_room_message(room_id):
 
     created_at = now_iso()
     with connect_db() as db:
-        room_row = db.execute("SELECT status FROM playlist_rooms WHERE id = ?", (room_id,)).fetchone()
+        room_row = db.execute("SELECT status FROM playlist_rooms WHERE id = %s", (room_id,)).fetchone()
         if not room_row or room_row['status'] == 'CLOSED':
             return jsonify({'error': '존재하지 않거나 종료된 방입니다.'}), 404
 
         cur = db.execute("""
             INSERT INTO room_messages (room_id, user_id, nickname, text, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s)
         """, (room_id, session['user_id'], session['nickname'], text, created_at))
         msg_id = cur.lastrowid
 
@@ -1042,7 +1049,7 @@ def playlist_room_events(room_id):
             FROM playlist_rooms pr
             JOIN users u ON pr.host_id = u.id
             JOIN playlists p ON pr.playlist_id = p.id
-            WHERE pr.id = ?
+            WHERE pr.id = %s
             """,
             (room_id,),
         ).fetchone()
