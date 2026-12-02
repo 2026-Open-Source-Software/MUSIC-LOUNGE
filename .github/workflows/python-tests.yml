@@ -18,6 +18,28 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_pw
+          MYSQL_DATABASE: music_lounge_test
+          MYSQL_USER: lounge_user
+          MYSQL_PASSWORD: ci_user_pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -pci_root_pw --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: lounge_user
+      DB_PASSWORD: ci_user_pw
+      TEST_DB_NAME: music_lounge_test
+      SECRET_KEY: ci-secret-key
     steps:
       - name: 코드 가져오기
         uses: actions/checkout@v4
@@ -30,6 +52,9 @@ jobs:
 
       - name: 의존성 설치
         run: pip install -r requirements.txt coverage
+
+      - name: 테스트 DB 스키마 적용
+        run: mysql -h127.0.0.1 -P3306 -uroot -pci_root_pw music_lounge_test < db/init.sql
 
       - name: unittest 실행 (네트워크 없이 가짜 응답 사용, 커버리지 측정)
         run: coverage run --source=. --omit='tests/*' -m unittest discover -s tests -v

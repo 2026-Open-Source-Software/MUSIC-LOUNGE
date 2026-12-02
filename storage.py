@@ -132,7 +132,7 @@ def init_db(retries=20, delay=1.0):
         except DBError as exc:
             last_error = exc
         time.sleep(delay)
-    raise last_error
+    raise last_error or RuntimeError("DB 초기화에 실패했습니다.")
 
 
 if __name__ == "__main__":
