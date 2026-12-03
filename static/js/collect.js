@@ -22,7 +22,7 @@ export function collectButton(playlist, { className = "", onMessage = () => {} }
     };
     render(state);
     button.addEventListener("click", async () => {
-        if (button.dataset.state === "login") { window.location.assign("/login"); return; }
+        if (button.dataset.state === "login") { window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`); return; }
         button.disabled = true;
         onMessage("수집하는 중…");
         try {

@@ -12,10 +12,11 @@ from flask import (
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import datetime, timezone
 from queue import Empty
-from urllib.parse import urlsplit
+from urllib.parse import urlparse, urlsplit
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from storage import init_db, connect_db, DBError, IntegrityError
@@ -147,46 +148,54 @@ def index():
 
 @app.get('/login')
 def login():
-    return render_template('login.html')
+    # 이미 로그인했으면 로그인 화면 대신 가려던 곳(없으면 마이페이지)으로 보냅니다
+    if session.get('user_pk'):
+        return redirect(safe_next(request.args.get('next')))
+    return render_template('login.html', mode='login')
 
 
-@app.post('/login')
-def login_submit():
-    nickname = request.form.get('nickname', '').strip()
+@app.get('/signup')
+def signup():
+    if session.get('user_pk'):
+        return redirect(safe_next(request.args.get('next')))
+    return render_template('login.html', mode='signup')
+
+
+@app.get('/api/users/check-id')
+def check_user_id():
+    """회원가입 화면에서 아이디를 입력하는 동안 쓸 수 있는지 미리 알려줍니다."""
+    user_id = request.args.get('user_id', '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_]{4,20}', user_id):
+        return jsonify({'user_id': user_id, 'available': False, 'error': '아이디는 영문, 숫자, 밑줄(_) 4~20자로 입력해주세요.'}), 400
+    with connect_db() as db:
+        taken = db.execute('SELECT 1 FROM users WHERE user_id = %s', (user_id,)).fetchone() is not None
+    return jsonify({'user_id': user_id, 'available': not taken})
+
+
+def safe_next(value):
+    """로그인 후 돌아갈 주소. 이 사이트 안의 경로('/...')만 허용하고 나머지는 마이페이지로 보냅니다."""
+    if not isinstance(value, str):
+        return url_for('mypage')
+    target = value.replace('\\', '')
+    if target != value:  # 역슬래시가 섞인 주소('/\\evil.com' 등)는 받지 않아요
+        return url_for('mypage')
+    if target.startswith('/') and not target.startswith('//') and not urlparse(target).netloc and not urlparse(target).scheme:
+        return target
+    return url_for('mypage')
+
+
+def _credentials():
+    """아이디·비밀번호 형식 검사. 문제가 있으면 (None, None, 오류 응답)을 돌려줍니다."""
     user_id = request.form.get('user_id', '').strip()
     password = request.form.get('password', '')
-    tag = request.form.get('tag', '').strip() or None
-    profile_image = request.form.get('profile_image', '').strip() or None
-
     if not re.fullmatch(r'[A-Za-z0-9_]{4,20}', user_id):
-        return jsonify({'error': '아이디는 영문, 숫자, 밑줄(_) 4~20자로 입력해주세요.'}), 400
+        return None, None, (jsonify({'error': '아이디는 영문, 숫자, 밑줄(_) 4~20자로 입력해주세요.'}), 400)
     if not password.strip() or len(password) > 128:
-        return jsonify({'error': '비밀번호는 1~128자로 입력해주세요.'}), 400
+        return None, None, (jsonify({'error': '비밀번호는 1~128자로 입력해주세요.'}), 400)
+    return user_id, password, None
 
-    try:
-        with connect_db() as db:
-            account = db.execute(
-                'SELECT * FROM users WHERE user_id = %s',
-                (user_id,),
-            ).fetchone()
-            if account:
-                if account['status'] != 'ACTIVE':
-                    return jsonify({'error': '이용이 제한되거나 탈퇴한 계정입니다.'}), 403
-                if not check_password_hash(account['password_hash'], password):
-                    return jsonify({'error': '아이디 또는 비밀번호를 확인해주세요.'}), 401
-                nickname = account['nickname']
-                user_pk = account['id']
-            else:
-                if not (2 <= len(nickname) <= 20):
-                    return jsonify({'error': '닉네임은 2~20자로 입력해주세요.'}), 400
-                cursor = db.execute(
-                    'INSERT INTO users (user_id, password_hash, nickname, tag, profile_image) VALUES (%s, %s, %s, %s, %s)',
-                    (user_id, generate_password_hash(password), nickname, tag, profile_image),
-                )
-                user_pk = cursor.lastrowid
-    except IntegrityError:
-        return jsonify({'error': '이미 생성된 아이디입니다. 다시 로그인해주세요.'}), 409
 
+def _sign_in(user_id, user_pk, nickname):
     hub.logout(session.get('session_id'))
     session.clear()
     session.update(
@@ -195,10 +204,50 @@ def login_submit():
         nickname=nickname,
         session_id=secrets.token_urlsafe(24),
     )
-
+    next_url = safe_next(request.form.get('next'))
     if request.accept_mimetypes.best == 'application/json':
-        return jsonify({'ok': True, 'redirect_url': url_for('mypage')})
-    return redirect(url_for('mypage'))
+        return jsonify({'ok': True, 'redirect_url': next_url})
+    return redirect(next_url)
+
+
+@app.post('/login')
+def login_submit():
+    """이미 가입한 계정으로만 로그인합니다. 새 계정은 /signup에서 만듭니다."""
+    user_id, password, error = _credentials()
+    if error:
+        return error
+    with connect_db() as db:
+        account = db.execute('SELECT * FROM users WHERE user_id = %s', (user_id,)).fetchone()
+    if not account or not check_password_hash(account['password_hash'], password):
+        return jsonify({'error': '아이디 또는 비밀번호를 확인해주세요. 처음이라면 회원가입을 해주세요.'}), 401
+    if account['status'] != 'ACTIVE':
+        return jsonify({'error': '이용이 제한되거나 탈퇴한 계정입니다.'}), 403
+    return _sign_in(user_id, account['id'], account['nickname'])
+
+
+@app.post('/signup')
+def signup_submit():
+    """새 계정을 만들고 바로 로그인합니다. 닉네임은 가입할 때만 받습니다."""
+    user_id, password, error = _credentials()
+    if error:
+        return error
+    if request.form.get('password_confirm', '') != password:
+        return jsonify({'error': '비밀번호와 비밀번호 확인이 서로 달라요.'}), 400
+    nickname = request.form.get('nickname', '').strip()
+    if not (2 <= len(nickname) <= 20):
+        return jsonify({'error': '닉네임은 2~20자로 입력해주세요.'}), 400
+    tag = request.form.get('tag', '').strip() or None
+    profile_image = request.form.get('profile_image', '').strip() or None
+    try:
+        with connect_db() as db:
+            cursor = db.execute(
+                'INSERT INTO users (user_id, password_hash, nickname, tag, profile_image) VALUES (%s, %s, %s, %s, %s)',
+                (user_id, generate_password_hash(password), nickname, tag, profile_image),
+            )
+            user_pk = cursor.lastrowid
+    except IntegrityError:
+        return jsonify({'error': '이미 사용 중인 아이디예요. 다른 아이디를 입력하거나 로그인해주세요.'}), 409
+    return _sign_in(user_id, user_pk, nickname)
 
 
 @app.get('/mypage')
@@ -645,6 +694,9 @@ def get_room_chat_history(db, room_id):
 
 
 ROOM_IDLE_SECONDS = 600
+# 누군가 방에서 나가면 이 시간만큼 기다렸다가 방장 넘기기·빈 방 닫기를 확인합니다.
+# 새로고침이나 잠깐의 연결 끊김(SSE 재연결)으로 방장이 바뀌거나 방이 닫히지 않게 하려는 여유 시간입니다.
+ROOM_DEPARTURE_GRACE_SECONDS = 10
 VIDEO_ID_RE = re.compile(r'[A-Za-z0-9_-]{11}')
 
 
@@ -689,6 +741,48 @@ def seconds_since(iso_text):
         return (datetime.now(timezone.utc) - datetime.fromisoformat(iso_text)).total_seconds()
     except (TypeError, ValueError):
         return 0
+
+
+def schedule_room_check(room_id):
+    """방에서 누군가 나간 뒤, 잠시 기다렸다가 방장 넘기기·빈 방 닫기를 확인합니다."""
+    if ROOM_DEPARTURE_GRACE_SECONDS <= 0:
+        check_room_after_departure(room_id)
+        return
+    timer = threading.Timer(ROOM_DEPARTURE_GRACE_SECONDS, check_room_after_departure, args=(room_id,))
+    timer.daemon = True
+    timer.start()
+
+
+def check_room_after_departure(room_id):
+    """아무도 없으면 방을 닫고, 방장이 없으면 가장 먼저 들어온 참여자에게 방장을 넘깁니다."""
+    try:
+        closed = False
+        new_host = None
+        with connect_db() as db:
+            r = db.execute("""
+                SELECT pr.id, pr.status, pr.lounge_room, u.user_id AS host_user_id
+                FROM playlist_rooms pr JOIN users u ON pr.host_id = u.id
+                WHERE pr.id = %s FOR UPDATE
+            """, (room_id,)).fetchone()
+            if not r or r['status'] == 'CLOSED':
+                return
+            if not hub.playlist_room_participants(room_id):
+                db.execute("UPDATE playlist_rooms SET status = 'CLOSED', is_playing = 0 WHERE id = %s", (room_id,))
+                closed = True
+            elif not hub.is_user_in_playlist_room(room_id, r['host_user_id']):
+                next_user_id = hub.playlist_room_oldest_member(room_id)
+                user = db.execute('SELECT id, user_id, nickname FROM users WHERE user_id = %s', (next_user_id,)).fetchone()
+                if user:
+                    db.execute('UPDATE playlist_rooms SET host_id = %s WHERE id = %s', (user['id'], room_id))
+                    new_host = user
+        if closed:
+            hub.publish(r['lounge_room'], 'playlist_rooms_changed', {'room': r['lounge_room'], 'room_id': room_id})
+        elif new_host:
+            host = {'member_id': library.member_id(new_host['user_id']), 'nickname': new_host['nickname']}
+            hub.publish_playlist_room(room_id, 'room_host_changed', {'room_id': room_id, 'host': host})
+            hub.publish(r['lounge_room'], 'playlist_rooms_changed', {'room': r['lounge_room'], 'room_id': room_id})
+    except DBError:
+        app.logger.exception('함께 듣기 방 정리 중 DB 오류 (room_id=%s)', room_id)
 
 
 # 라운지 내 방 목록 조회 및 새 방 개설
@@ -1121,6 +1215,7 @@ def playlist_room_events(room_id):
             yield encode_event('closed', {})
         finally:
             hub.playlist_room_leave(room_id, token)
+            schedule_room_check(room_id)
 
     return Response(
         stream(),
@@ -1131,12 +1226,17 @@ def playlist_room_events(room_id):
 
 @app.post('/api/playlist-rooms/<int:room_id>/leave')
 def leave_playlist_room(room_id):
-    """방 명시적 퇴장"""
+    """방 퇴장. exit=true(나가기 버튼 등 직접 나감)면 기다리지 않고 바로 방장 넘기기·빈 방 닫기를 확인합니다."""
     if not session.get('user_pk'):
         return auth_error()
-    token = str((request.get_json(silent=True) or {}).get('connection', ''))
+    data = request.get_json(silent=True) or {}
+    token = str(data.get('connection', ''))
     if token:
         hub.playlist_room_leave(room_id, token)
+        if data.get('exit') is True:
+            check_room_after_departure(room_id)
+        else:
+            schedule_room_check(room_id)
     return jsonify({'ok': True})
 
 

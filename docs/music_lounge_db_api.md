@@ -142,7 +142,7 @@
 ### 2.1 공통 규격 (Common Specifications)
 * **인증 방식**: Flask 서버 세션 쿠키 (`SESSION_COOKIE_HTTPONLY=True`, `SESSION_COOKIE_SAMESITE='Lax'`)
 * **보안 및 출처(Origin) 검증**: `GET`, `HEAD`, `OPTIONS` 외의 상태 변경 요청(`POST`, `PATCH`, `PUT`, `DELETE`) 및 실시간 스트림(`/events`) 요청 시 `Origin` 헤더가 현재 호스트와 일치하는지 검증 (불일치 시 `403 Forbidden`)
-* **데이터 형식**: 요청 및 응답 모두 `application/json` 사용 (단, `/login` 폼 전송은 `application/x-www-form-urlencoded` 지원)
+* **데이터 형식**: 요청 및 응답 모두 `application/json` 사용 (단, `/login`·`/signup` 폼 전송은 `application/x-www-form-urlencoded` 지원)
 * **공통 에러 응답 형식**:
   ```json
   {
@@ -157,7 +157,9 @@
 
 | 분류 | Method | Endpoint | 설명 | 인증 필요 |
 | :--- | :---: | :--- | :--- | :---: |
-| **인증/계정** | `POST` | `/login` | 로그인 및 미가입 아이디 자동 회원가입 | X |
+| **인증/계정** | `POST` | `/login` | 가입한 계정으로 로그인 | X |
+| **인증/계정** | `POST` | `/signup` | 회원가입 후 바로 로그인 | X |
+| **인증/계정** | `GET` | `/api/users/check-id` | 아이디 사용 가능 여부 확인 | X |
 | **인증/계정** | `POST` | `/logout` | 실시간 라운지 연결 종료 및 로그아웃 | X |
 | **회원/프로필** | `GET` | `/api/me` | 내 프로필 정보(아이디, 닉네임, 태그, 권한 등) 조회 | O |
 | **회원/프로필** | `PATCH` | `/api/me` | 내 닉네임, 취향 태그, 프로필 이미지, 비밀번호 수정 | O |
@@ -239,18 +241,34 @@
 
 #### 1) 인증 및 회원 프로필 API (`users` 연동)
 
-##### ① 로그인 및 자동 회원가입 (`POST /login`)
-* **설명**: 기존 계정이 존재하면 비밀번호와 상태(`ACTIVE`)를 검증하여 로그인하고, 존재하지 않는 `user_id`면 신규 계정을 생성(`INSERT INTO users`)한 뒤 즉시 로그인 세션을 발급합니다.
+##### ① 로그인 (`POST /login`)
+* **설명**: 가입한 계정의 비밀번호와 상태(`ACTIVE`)를 검증해 로그인 세션을 발급합니다. 가입하지 않은 아이디나 틀린 비밀번호는 `401`을 돌려주며, 계정을 새로 만들지 않습니다.
 * **Request (`FormData` / `application/x-www-form-urlencoded`)**
   * `user_id` (필수): 영문, 숫자, 밑줄(`_`) 조합 4~20자
   * `password` (필수): 1~128자
-  * `nickname` (신규 가입 시 필수): 2~20자
+  * `next` (선택): 로그인 후 돌아갈 이 사이트 안의 경로 (예: `/?room=ballad`). 외부 주소는 무시하고 `/mypage`로 이동
+
+##### ①-2 회원가입 (`POST /signup`)
+* **설명**: 신규 계정을 생성(`INSERT INTO users`)하고 바로 로그인 세션을 발급합니다. 이미 있는 `user_id`면 `409`를 돌려줍니다.
+* **Request (`FormData` / `application/x-www-form-urlencoded`)**
+  * `user_id` (필수): 영문, 숫자, 밑줄(`_`) 조합 4~20자
+  * `password` (필수): 1~128자
+  * `password_confirm` (필수): `password`와 같아야 함 (다르면 `400`)
+  * `nickname` (필수): 2~20자
   * `tag` (선택): 대표 취향 태그 (예: `#힙합`)
   * `profile_image` (선택): 프로필 이미지 URL
-* **Response**
-  * `Accept: application/json` 요청 시 `200 OK`: `{"ok": true, "redirect_url": "/mypage"}`
-  * 그 외에는 `302` 리다이렉트로 `/mypage` 이동
-* **오류**: `400`(아이디·비밀번호·닉네임 형식), `401`(비밀번호 불일치), `403`(정지·탈퇴 계정), `409`(동시 가입으로 아이디 중복)
+  * `next` (선택): 가입 후 돌아갈 이 사이트 안의 경로
+* **`POST /login`, `POST /signup` 공통 Response**
+  * `Accept: application/json` 요청 시 `200 OK`: `{"ok": true, "redirect_url": "/mypage"}` (`next`가 있으면 그 경로)
+  * 그 외에는 `302` 리다이렉트로 `redirect_url`과 같은 곳으로 이동
+* **오류**
+  * `POST /login`: `400`(아이디·비밀번호 형식), `401`(가입하지 않은 아이디 또는 비밀번호 불일치), `403`(정지·탈퇴 계정)
+  * `POST /signup`: `400`(아이디·비밀번호·닉네임 형식, 비밀번호 확인 불일치), `409`(이미 사용 중인 아이디)
+* 이미 로그인한 상태로 `GET /login`, `GET /signup`에 들어오면 화면 대신 `next`(없으면 `/mypage`)로 이동합니다.
+
+##### ①-3 아이디 사용 가능 여부 (`GET /api/users/check-id?user_id=...`)
+* **설명**: 회원가입 화면에서 아이디를 입력하는 동안 이미 가입된 아이디인지 확인합니다. 형식이 틀리면 `400`.
+* **Response (`200 OK`)**: `{"user_id": "jimin123", "available": true}`
 
 ##### ② 로그아웃 (`POST /logout`)
 * **설명**: 해당 세션의 실시간 연결을 모두 종료하고 세션을 비운 뒤 `/login`으로 `302` 리다이렉트합니다. 로그인하지 않은 상태에서 호출해도 같은 응답입니다.

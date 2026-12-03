@@ -229,10 +229,20 @@ async function loadRooms() {
             side.addEventListener("click", () => { if (currentRoom === id) return; if (currentRoom) leaveRoom(); enterRoom(id, room.name); });
             $("side-rooms").append(side);
         });
+        // 로그인 후 /?room=… 으로 돌아왔으면 그 라운지로 바로 들어갑니다
+        const requested = new URLSearchParams(window.location.search).get("room");
+        if (requested && rooms[requested] && document.body.dataset.authenticated === "true") {
+            history.replaceState(null, "", window.location.pathname);
+            enterRoom(requested, rooms[requested].name);
+        }
     } catch (error) { feedback(error); }
 }
 function enterRoom(room, name) {
-    if (document.body.dataset.authenticated !== "true") { window.location.assign("/login"); return; }
+    if (document.body.dataset.authenticated !== "true") {
+        // 로그인하면 이 라운지로 바로 돌아옵니다
+        window.location.assign(`/login?next=${encodeURIComponent(`/?room=${room}`)}`);
+        return;
+    }
     currentRoom = room;
     selectedMember = selectedPlaylist = null;
     listeningParticipants = [];
