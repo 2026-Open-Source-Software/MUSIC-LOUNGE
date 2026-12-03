@@ -722,6 +722,14 @@ def upcoming(songs, index):
     return [s for s in songs[index + 1:] if is_playable(s)]
 
 
+def room_tracks(songs):
+    """방의 전체 곡 목록(재생 가능한 곡만). index는 current_track_index와 같은 기준입니다."""
+    return [
+        {'index': i, 'title': s.get('title', ''), 'artist': s.get('artist', '')}
+        for i, s in enumerate(songs) if is_playable(s)
+    ]
+
+
 def can_use_playlist(row, lounge_room):
     """내 플레이리스트이거나 이 라운지에 공유된 플레이리스트만 함께 듣기 방에 쓸 수 있습니다."""
     playlist = library._row_to_playlist(row)
@@ -1184,6 +1192,7 @@ def playlist_room_events(room_id):
         'is_host': session['user_pk'] == r['host_id'],
         'host': {'member_id': library.member_id(r['host_user_id']), 'nickname': r['host_nickname']},
         'upcoming_tracks': upcoming(songs, cur_idx),
+        'tracks': room_tracks(songs),
         'participants': hub.playlist_room_participants(room_id),
         'messages': room_chat_list,
         'self': member,
