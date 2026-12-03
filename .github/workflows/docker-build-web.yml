@@ -1,0 +1,61 @@
+name: 웹 이미지 빌드 검사
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-web:
+    name: 루트 Dockerfile 빌드
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_pw
+          MYSQL_DATABASE: music_lounge
+          MYSQL_USER: lounge_user
+          MYSQL_PASSWORD: ci_user_pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -uroot -pci_root_pw --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - name: 코드 가져오기
+        uses: actions/checkout@v4
+
+      - name: Buildx 준비
+        uses: docker/setup-buildx-action@v3
+
+      # 이미지를 올리지 않고 빌드만 확인합니다.
+      - name: 웹(Flask) 이미지 빌드
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          tags: music-lounge-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      # app.py가 import 시점에 DB를 검증하므로 스키마를 먼저 적용합니다.
+      - name: DB 스키마 적용
+        run: mysql -h127.0.0.1 -P3306 -uroot -pci_root_pw music_lounge < db/init.sql
+
+      - name: 이미지 안에서 앱 모듈 불러오기 확인
+        run: |
+          docker run --rm --network host \
+            -e DB_HOST=127.0.0.1 -e DB_PORT=3306 \
+            -e DB_USER=lounge_user -e DB_PASSWORD=ci_user_pw -e DB_NAME=music_lounge \
+            -e SECRET_KEY=ci-secret-key \
+            music-lounge-web:ci python -c "import app; print('웹 앱 import 성공')"

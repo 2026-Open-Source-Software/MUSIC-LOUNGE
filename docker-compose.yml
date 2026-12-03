@@ -1,0 +1,81 @@
+services:
+  web:
+    build: .
+    container_name: music-lounge-app
+    ports:
+      - "8000:5000"
+    environment:
+      - FLASK_DEBUG=${FLASK_DEBUG:-1}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY를 .env에 설정해주세요}
+      - DB_HOST=db
+      - DB_PORT=3306
+      - DB_NAME=${MYSQL_DATABASE:-music_lounge}
+      - DB_USER=${MYSQL_USER:?MYSQL_USER를 .env에 설정해주세요}
+      - DB_PASSWORD=${MYSQL_PASSWORD:?MYSQL_PASSWORD를 .env에 설정해주세요}
+      - DB_POOL_MIN=${DB_POOL_MIN:-2}
+      - DB_POOL_MAX=${DB_POOL_MAX:-20}
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma4}
+      - OLLAMA_TIMEOUT=${OLLAMA_TIMEOUT:-300}
+      - TZ=${TZ:-Asia/Seoul}
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    restart: always
+
+  db:
+    image: mysql:8.0
+    container_name: music-lounge-db
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD를 .env에 설정해주세요}
+      - MYSQL_DATABASE=${MYSQL_DATABASE:-music_lounge}
+      - MYSQL_USER=${MYSQL_USER:?MYSQL_USER를 .env에 설정해주세요}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:?MYSQL_PASSWORD를 .env에 설정해주세요}
+      - TZ=${TZ:-Asia/Seoul}
+    ports:
+      - "${DB_EXTERNAL_PORT:-3307}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    restart: always
+
+  ollama:
+    image: ollama/ollama:0.40.16
+    container_name: music-lounge-ollama
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: always
+
+  ollama-pull:
+    image: ollama/ollama:0.40.16
+    container_name: music-lounge-ollama-pull
+    environment:
+      - OLLAMA_HOST=ollama:11434
+    entrypoint: ["ollama", "pull"]
+    command: ["${OLLAMA_MODEL:-gemma4}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  mysql_data:
+  ollama_models:

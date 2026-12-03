@@ -88,4 +88,10 @@ logs/
 tmp/
 temp/
 coverage/
+.coverage
+htmlcov/
 .nyc_output/
+# Local account data and browser verification artifacts
+instance/
+.local-checks/
+backups/
