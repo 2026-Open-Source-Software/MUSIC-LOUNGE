@@ -1,6 +1,7 @@
 ﻿"""Per-lounge event streams. Queues isolate slow clients and room membership."""
 import json
 from queue import Queue, Full
+from itertools import count
 from threading import RLock
 from playlist_service import member_id
 
@@ -10,6 +11,7 @@ class RoomHub:
         self.lock = RLock()
         self.connections = {}
         self.playlist_room_conns = {}
+        self._join_order = count()
 
     def participants(self, room):
         with self.lock:
@@ -136,6 +138,7 @@ class RoomHub:
                 'session_id': session_id,
                 'queue': Queue(maxsize=200),
                 'active': True,
+                'joined': next(self._join_order),
             }
             conns[token] = c
             self.playlist_room_presence(room_id)
@@ -170,6 +173,12 @@ class RoomHub:
                     c['queue'].put_nowait((kind, data))
                 except Full:
                     self.playlist_room_leave(room_id, c['token'])
+
+    def playlist_room_oldest_member(self, room_id, exclude_user_id=None):
+        """방에 가장 먼저 들어와 아직 남아 있는 사람의 user_id (방장 넘기기에 사용). 없으면 None."""
+        with self.lock:
+            conns = [c for c in self.playlist_room_conns.get(room_id, {}).values() if c['user_id'] != exclude_user_id]
+            return min(conns, key=lambda c: c['joined'])['user_id'] if conns else None
 
     def is_user_in_playlist_room(self, room_id, user_id):
         with self.lock:

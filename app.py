@@ -12,6 +12,7 @@ from flask import (
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import datetime, timezone
 from queue import Empty
@@ -693,6 +694,9 @@ def get_room_chat_history(db, room_id):
 
 
 ROOM_IDLE_SECONDS = 600
+# 누군가 방에서 나가면 이 시간만큼 기다렸다가 방장 넘기기·빈 방 닫기를 확인합니다.
+# 새로고침이나 잠깐의 연결 끊김(SSE 재연결)으로 방장이 바뀌거나 방이 닫히지 않게 하려는 여유 시간입니다.
+ROOM_DEPARTURE_GRACE_SECONDS = 10
 VIDEO_ID_RE = re.compile(r'[A-Za-z0-9_-]{11}')
 
 
@@ -729,6 +733,48 @@ def seconds_since(iso_text):
         return (datetime.now(timezone.utc) - datetime.fromisoformat(iso_text)).total_seconds()
     except (TypeError, ValueError):
         return 0
+
+
+def schedule_room_check(room_id):
+    """방에서 누군가 나간 뒤, 잠시 기다렸다가 방장 넘기기·빈 방 닫기를 확인합니다."""
+    if ROOM_DEPARTURE_GRACE_SECONDS <= 0:
+        check_room_after_departure(room_id)
+        return
+    timer = threading.Timer(ROOM_DEPARTURE_GRACE_SECONDS, check_room_after_departure, args=(room_id,))
+    timer.daemon = True
+    timer.start()
+
+
+def check_room_after_departure(room_id):
+    """아무도 없으면 방을 닫고, 방장이 없으면 가장 먼저 들어온 참여자에게 방장을 넘깁니다."""
+    try:
+        closed = False
+        new_host = None
+        with connect_db() as db:
+            r = db.execute("""
+                SELECT pr.id, pr.status, pr.lounge_room, u.user_id AS host_user_id
+                FROM playlist_rooms pr JOIN users u ON pr.host_id = u.id
+                WHERE pr.id = %s FOR UPDATE
+            """, (room_id,)).fetchone()
+            if not r or r['status'] == 'CLOSED':
+                return
+            if not hub.playlist_room_participants(room_id):
+                db.execute("UPDATE playlist_rooms SET status = 'CLOSED', is_playing = 0 WHERE id = %s", (room_id,))
+                closed = True
+            elif not hub.is_user_in_playlist_room(room_id, r['host_user_id']):
+                next_user_id = hub.playlist_room_oldest_member(room_id)
+                user = db.execute('SELECT id, user_id, nickname FROM users WHERE user_id = %s', (next_user_id,)).fetchone()
+                if user:
+                    db.execute('UPDATE playlist_rooms SET host_id = %s WHERE id = %s', (user['id'], room_id))
+                    new_host = user
+        if closed:
+            hub.publish(r['lounge_room'], 'playlist_rooms_changed', {'room': r['lounge_room'], 'room_id': room_id})
+        elif new_host:
+            host = {'member_id': library.member_id(new_host['user_id']), 'nickname': new_host['nickname']}
+            hub.publish_playlist_room(room_id, 'room_host_changed', {'room_id': room_id, 'host': host})
+            hub.publish(r['lounge_room'], 'playlist_rooms_changed', {'room': r['lounge_room'], 'room_id': room_id})
+    except DBError:
+        app.logger.exception('함께 듣기 방 정리 중 DB 오류 (room_id=%s)', room_id)
 
 
 # 라운지 내 방 목록 조회 및 새 방 개설
@@ -1160,6 +1206,7 @@ def playlist_room_events(room_id):
             yield encode_event('closed', {})
         finally:
             hub.playlist_room_leave(room_id, token)
+            schedule_room_check(room_id)
 
     return Response(
         stream(),
@@ -1170,12 +1217,17 @@ def playlist_room_events(room_id):
 
 @app.post('/api/playlist-rooms/<int:room_id>/leave')
 def leave_playlist_room(room_id):
-    """방 명시적 퇴장"""
+    """방 퇴장. exit=true(나가기 버튼 등 직접 나감)면 기다리지 않고 바로 방장 넘기기·빈 방 닫기를 확인합니다."""
     if not session.get('user_pk'):
         return auth_error()
-    token = str((request.get_json(silent=True) or {}).get('connection', ''))
+    data = request.get_json(silent=True) or {}
+    token = str(data.get('connection', ''))
     if token:
         hub.playlist_room_leave(room_id, token)
+        if data.get('exit') is True:
+            check_room_after_departure(room_id)
+        else:
+            schedule_room_check(room_id)
     return jsonify({'ok': True})
 
 

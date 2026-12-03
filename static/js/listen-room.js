@@ -161,6 +161,7 @@ class ListenSession {
         this.renderControls();
     }
     renderPeople(participants) {
+        this.participants = participants;
         $("listen-room-count").textContent = `${participants.length}명`;
         $("listen-room-people").replaceChildren(...participants.map((person) => {
             const host = person.member_id === this.hostMember;
@@ -190,6 +191,7 @@ class ListenSession {
         handle("room_message", (data) => this.appendMessage(data));
         handle("room_presence", (data) => this.renderPeople(data.participants));
         handle("room_closed", () => this.finish("방장이 방을 종료했어요."));
+        handle("room_host_changed", (data) => this.onHostChanged(data.host));
         source.onerror = () => {
             if (source !== this.source) return;
             source.close();
@@ -206,9 +208,10 @@ class ListenSession {
         this.status("연결이 끊겨 다시 연결하고 있어요…");
         this.reconnectTimer = setTimeout(() => this.connect(), Math.min(10000, 1000 * 2 ** this.retry++));
     }
-    release(token) {
+    // exit: 사용자가 직접 방을 나간 경우(나가기 버튼 등). 서버가 기다리지 않고 바로 방장을 넘기거나 빈 방을 닫아요.
+    release(token, exit = false) {
         if (!token) return;
-        fetch(`/api/playlist-rooms/${this.roomId}/leave`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection: token }), keepalive: true }).catch(() => {});
+        fetch(`/api/playlist-rooms/${this.roomId}/leave`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection: token, exit }), keepalive: true }).catch(() => {});
     }
     updateClock(serverTime) {
         if (serverTime) this.clockOffset = parseTime(serverTime) - Date.now();
@@ -221,8 +224,8 @@ class ListenSession {
         this.self = data.self;
         this.hostMember = data.host?.member_id;
         $("listen-room-title").textContent = data.title;
-        $("listen-room-meta").textContent = `${data.playlist_title} · 방장 ${data.host?.nickname || ""}${this.isHost ? " (나)" : ""}`;
-        $("listen-room-close").hidden = !this.isHost;
+        this.playlistTitle = data.playlist_title;
+        this.renderHost(data.host);
         $("listen-room-messages").replaceChildren();
         this.messageIds.clear();
         (data.messages || []).forEach((message) => this.appendMessage(message));
@@ -231,6 +234,22 @@ class ListenSession {
         this.queue = data.upcoming_tracks || [];
         this.renderPlayback();
         this.apply();
+    }
+    renderHost(host) {
+        this.hostNickname = host?.nickname || "";
+        $("listen-room-meta").textContent = `${this.playlistTitle} · 방장 ${this.hostNickname}${this.isHost ? " (나)" : ""}`;
+        $("listen-room-close").hidden = !this.isHost;
+        this.renderControls();
+    }
+    onHostChanged(host) {
+        // 방장이 나가서 서버가 남은 사람 중 가장 먼저 들어온 사람에게 방장을 넘겼어요.
+        this.hostMember = host.member_id;
+        this.isHost = host.member_id === this.self;
+        this.renderHost(host);
+        this.renderPeople(this.participants || []);
+        this.status(this.isHost
+            ? "방장이 나가서 내가 새 방장이 됐어요. 재생·일시정지·곡 넘김을 할 수 있어요."
+            : `방장이 나가서 ${host.nickname}님이 새 방장이 됐어요.`);
     }
     onSync(data) {
         this.updateClock(data.server_time);
@@ -346,7 +365,7 @@ class ListenSession {
         clearInterval(this.timer);
         clearTimeout(this.reconnectTimer);
         this.source?.close();
-        this.release(this.token);
+        this.release(this.token, true);
         this.source = null;
         this.listeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));
         this.player.destroy();
