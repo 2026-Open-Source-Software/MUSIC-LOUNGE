@@ -44,7 +44,6 @@
 @media (prefers-reduced-motion: reduce) { .mini-record { animation: none; } .mini-record.is-playing { box-shadow: 0 0 0 3px #c3d9af40; } }
 @media (min-width: 401px) and (max-width: 700px) { .lounge-home[data-room] .listening-panel { grid-column: 1 / -1; } }
 body.workspace-theme, body.lounge-home[data-room] { color-scheme: dark; --bg: #121413; --panel: #1b1f1b; --line: #ffffff14; --muted: #a4ada0; --accent: #c3d9af; --pink: #e0a6a1; color: #eef1e9; background: #121413; }
-body.lounge-home[data-room]::before { background-image: linear-gradient(180deg, #121413d9, #121413f5), var(--room-background); }
 :is(.workspace-theme, .lounge-home[data-room]) .topbar { height: 86px; background: #121413c9; border-bottom: 1px solid #ffffff12; padding: 0 5%; }
 :is(.workspace-theme, .lounge-home[data-room]) .logo { color: #f1f4ec; }
 :is(.workspace-theme, .lounge-home[data-room]) .logo span { color: #a8b99f; }

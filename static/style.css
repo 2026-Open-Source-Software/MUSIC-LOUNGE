@@ -85,13 +85,12 @@ dialog label { display: block; font-size: 12px; font-weight: 600; margin: 20px 0
 dialog label input, dialog textarea { display: block; margin-top: 8px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 24px; }
 footer { text-align: center; color: #818c83; font-size: 10px; letter-spacing: .3px; padding: 64px 20px 28px; }
-[data-room="ballad"] { --room-background: url("backgrounds/ballad.jpg"); }
-[data-room="rnb"] { --room-background: url("backgrounds/rnb.jpg"); }
-[data-room="hiphop"] { --room-background: url("backgrounds/hiphop.jpg"); }
-[data-room="indie"] { --room-background: url("backgrounds/indie.jpg"); }
+[data-room="ballad"] { --room-background: url("/static/backgrounds/ballad.jpg"); }
+[data-room="rnb"] { --room-background: url("/static/backgrounds/rnb.jpg"); }
+[data-room="hiphop"] { --room-background: url("/static/backgrounds/hiphop.jpg"); }
+[data-room="indie"] { --room-background: url("/static/backgrounds/indie.jpg"); }
 .room-card[data-room] { background-image: linear-gradient(180deg, #0d1c1510 10%, #101b16d9 100%), var(--room-background); background-size: cover; background-position: center; }
 body[data-room] { background: #e8ece5; isolation: isolate; }
-body[data-room]::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background-image: linear-gradient(180deg, #f2f4edc4, #e9ede5e6), var(--room-background); background-position: center; background-size: cover; }
 body[data-room] .panel { background: #ffffffe0; backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); }
 body[data-room] .hero { display: none; }
 @media (max-width: 1000px) { .lounge-grid { grid-template-columns: 1fr 1fr; } .chat { grid-column: 1 / -1; } .room-grid { grid-template-columns: repeat(2, 1fr); } }
@@ -109,7 +108,6 @@ body { background: radial-gradient(ellipse at 50% 0, #e1e4dc 0, #d0d4ce 65%); }
 .hero p { color: #48584d; font-size: 15px; font-weight: 500; }
 .section-heading h2 { color: #24392c; font-weight: 800; }
 body[data-room] { background: #929f92; }
-body[data-room]::before { background-image: linear-gradient(180deg, #c3cdc1b8, #a5b3a3df), var(--room-background); }
 body[data-room] .panel { background: #f6f8f1e8; }
 footer { color: #56665b; }
 button:disabled { opacity: .6; cursor: wait; }
@@ -188,6 +186,8 @@ select { display: block; width: 100%; border: 1px solid #cbd5c9; border-radius: 
 .player .muted { font-size: 12px; }
 .share-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .track-list { padding-left: 22px; margin: 18px 0; }
+/* 라운지에서 곡이 많은 플레이리스트를 골라도 함께 듣기 방이 밀려 내려가지 않도록 곡 목록만 스크롤 */
+.playlist-area .track-list { max-height: min(340px, 45vh); overflow-y: auto; overscroll-behavior: contain; padding-right: 8px; }
 .track-row { padding: 9px 0; border-bottom: 1px solid #cdd9c866; color: #38503d; overflow-wrap: anywhere; }
 .track-row:last-child { border-bottom: 0; }
 .track-row small { display: block; font-size: 11px; }
@@ -247,12 +247,11 @@ dialog { width: min(560px, 94vw); }
 @media (max-width: 540px) { .import-controls { flex-direction: column; } }
 
 /* AI song recommendation (private to the requester). Colors follow the dark lounge theme in css/workspace.css. */
-.ai-btn { flex-shrink: 0; white-space: nowrap; min-height: 46px; background: #ffffff05; border: 1px solid #ffffff24; border-radius: 999px; color: #dce3d6; font-size: 13px; padding: 0 16px; cursor: pointer; }
+.ai-btn { flex-shrink: 0; display: inline-grid; place-items: center; width: 46px; height: 46px; padding: 0; background: #ffffff05; border: 1px solid #ffffff24; border-radius: 50%; color: #dce3d6; font-size: 18px; line-height: 1; cursor: pointer; }
 .ai-btn:hover:not(:disabled) { background: #ffffff10; }
 .ai-btn:disabled { opacity: .45; cursor: not-allowed; }
 .ai-btn[aria-pressed="true"] { background: #c3d9af18; border-color: #c3d9af66; color: #c3d9af; }
 .chat form.ai-mode input { background: #121612; color: #edf2e7; border-color: #c3d9af88; box-shadow: 0 0 0 3px #c3d9af22; }
-.ai-mode-hint { margin: 0 0 8px; font-size: 12px; line-height: 1.6; color: #c3d9af; }
 .ai-result { margin: 0 0 12px; padding: 14px 16px; background: #121812; color: #c0caba; border: 1px solid #c3d9af24; border-radius: 18px; max-height: 420px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #526149 transparent; }
 .ai-result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ai-result h3 { margin: 0; font-size: 14px; color: #cfdfbf; }
@@ -296,3 +295,18 @@ dialog.listen-room-dialog { width: min(1040px, 96vw); max-height: 94vh; overflow
 .listen-room-messages .message strong { margin-right: 8px; }
 .player-controls button:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 820px) { .listen-room-body { grid-template-columns: 1fr; } }
+
+/* 라운지에 처음 들어왔을 때 AI 버튼 위에 뜨는 사용법 말풍선 */
+#ai-area { position: relative; }
+.ai-tip { position: absolute; right: 0; bottom: 12px; z-index: 5; margin: 0; width: max-content; max-width: min(300px, 100%); box-sizing: border-box; padding: 12px 14px 10px; background: #26301f; border: 1px solid #c3d9af66; border-radius: 14px; color: #dfe8d6; font-size: 12px; line-height: 1.6; box-shadow: 0 8px 22px #0007; }
+.ai-tip[hidden] { display: none; }
+.ai-tip::after { content: ""; position: absolute; right: 16px; bottom: -7px; width: 12px; height: 12px; background: #26301f; border-right: 1px solid #c3d9af66; border-bottom: 1px solid #c3d9af66; transform: rotate(45deg); }
+.ai-tip strong { display: block; margin-bottom: 4px; color: #c3d9af; font-size: 13px; }
+.ai-tip p { margin: 0; }
+.ai-tip .ai-tip-sub { margin-top: 2px; color: #a4ada0; font-size: 11px; }
+.ai-tip-close { display: block; margin: 8px 0 0 auto; background: #c3d9af; color: #172016; border: 0; border-radius: 999px; padding: 4px 12px; font-size: 11px; font-weight: 700; cursor: pointer; }
+/* AI 모드 안내 문구가 좁은 입력칸에서도 보이도록 조금 작게 */
+.chat-composer.ai-mode input::placeholder { font-size: 12px; }
+/* ✨ 버튼에 마우스를 올렸을 때 잠깐 보이는 말풍선은 확인 버튼 없이 */
+.ai-tip.peek { pointer-events: none; }
+.ai-tip.peek .ai-tip-close { display: none; }
